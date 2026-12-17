@@ -202,7 +202,9 @@ def _single_seconds(args):
 
 def evaluate(args):
     decision = io.read_json(Path(args.output) / "selection.json")["decision"]
-    settings = ["native", "fp32", *baselines(args.model).values()] + ([] if decision == "keep BF16" else [decision])
+    settings = ["native", "fp32", *baselines(args.model).values()]
+    if decision != "keep BF16":
+        settings.append(decision)
     heldout = "runs/jais/nvidia-heldout" if args.model == "jais" else None
     config = base_config(args.model, args.output, heldout)
     if heldout is None:
