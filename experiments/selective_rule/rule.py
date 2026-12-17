@@ -35,6 +35,7 @@ from pathlib import Path
 import numpy as np
 
 from crova import io
+from crova.sites import ARCH_SITES, MODEL_SITES
 from crova.sweep import setting_dir
 from crova.workload import Workload
 
@@ -53,6 +54,12 @@ TYPES = {
 def baselines(model):
     return {"all-except-mlp": "off:moe" if model == "olmoe" else "off:mlp", "head": "on:head",
             "jais-cheap": "on:add1+add2+norm2+qk"}
+# U2: operators that matter only together, from E14's unit list (fixed before U1 ran)
+COMPOUND = {"residual": ("add1", "add2"), "rope+rope_table": ("rope", "rope_table"),
+            "softmax+av": ("softmax", "av")}
+COMPOUND_LLAMA = {"act+mul": ("act", "mul")}
+VARIANTS = {  # name: (compound units offered, stop when FP32 does not help)
+    "u1": (False, True), "units": (True, True), "nostop": (False, False), "both": (True, False)}
 TARGET, MIN_GAIN = 0.9, 0.02
 SEED, RESAMPLES = 20260820, 10000
 
@@ -188,6 +195,72 @@ def select(args):
     print(json.dumps({k: v for k, v in log.items() if k != "rounds"}, indent=1))
 
 
+def site_order(model):
+    return list(ARCH_SITES["jais2" if model == "jais" else model]) + list(MODEL_SITES)
+
+
+def candidates(model, units):
+    result = {t: (t,) for t in TYPES[model]}
+    if units:
+        result.update(COMPOUND)
+        if model == "llama":
+            result.update(COMPOUND_LLAMA)
+    return result
+
+
+def members_name(members, model):
+    order = site_order(model)
+    return "on:" + "+".join(sorted(set(members), key=order.index)) if members else "native"
+
+
+def select2(args):
+    """U2 (registrations: U2): the four rule variants on all development responses, against the
+    simulated execution with chunk size `--chunk`. Variants share one output folder, so a set
+    measured for one variant is not recomputed for another."""
+    name = "simulated" if args.chunk == 32 else f"simulated{args.chunk}"
+    folder = "simulated" if args.chunk == 32 else f"simulated-c{args.chunk}"
+    config = base_config(args.model, args.output)
+    config["references"] = {name: str(Path(config["exact"]).parent / folder)}  # never the reference GPU
+    config.pop("exact")
+    config["output"] = str(Path(args.output) / f"selection-c{args.chunk}")
+    ids = cases(args.model, "all")
+    sweep(config, ["native", "fp32"], ids)
+    j_fp32 = gains(config["output"], "fp32", name, ids)[2]
+    seconds = _single_seconds(args)
+    for variant in args.variants:
+        units, stop_if_fp32_hurts = VARIANTS[variant]
+        offered = candidates(args.model, units)
+        log = {"variant": variant, "chunk": args.chunk, "cases": len(ids), "J_fp32": j_fp32, "rounds": []}
+        chosen, current = (), 0.0
+        if not (stop_if_fp32_hurts and j_fp32 <= 0):
+            while True:
+                trial = {}
+                for unit, members in offered.items():
+                    if set(members) <= set(chosen):
+                        continue
+                    setting = members_name(chosen + members, args.model)
+                    trial.setdefault(setting, unit)
+                if not trial:
+                    break
+                sweep(config, list(trial), ids)
+                scored = {setting: gains(config["output"], setting, name, ids)[2] for setting in trial}
+                cost = {setting: sum(seconds.get(m, 0.0) for m in offered[trial[setting]])
+                        for setting in trial}
+                best = max(scored, key=lambda st: (scored[st], -cost[st]))
+                accepted = scored[best] - current >= MIN_GAIN
+                log["rounds"].append({"set": best, "added": trial[best], "J": scored[best], "kept": accepted,
+                                      "candidates": {trial[st]: v for st, v in scored.items()}})
+                if not accepted:
+                    break
+                chosen, current = tuple(chosen) + offered[trial[best]], scored[best]
+                if j_fp32 > 0 and current >= TARGET * j_fp32:
+                    break
+        log["decision"] = members_name(chosen, args.model) if chosen else "keep BF16"
+        log["J"] = current
+        io.write_json(Path(args.output) / f"selection-{variant}-c{args.chunk}.json", log)
+        print(variant, args.chunk, log["decision"], round(current, 4), flush=True)
+
+
 def _single_seconds(args):
     """Median forward time per type from `singles --time`, for tie-breaking only."""
     out, ids = Path(args.output) / "development", cases(args.model, "all")
@@ -263,13 +336,18 @@ def report(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=["singles", "select", "evaluate", "report"])
+    parser.add_argument("stage", choices=["singles", "select", "select2", "evaluate", "report"])
     parser.add_argument("--model", required=True, choices=sorted(TYPES))
     parser.add_argument("--output", required=True)
     parser.add_argument("--time", action="store_true", help="singles: record forward times")
     parser.add_argument("--part", help="singles, evaluate: run only settings K, K+N, ... (K/N)")
+    parser.add_argument("--variants", nargs="+", choices=sorted(VARIANTS), default=list(VARIANTS),
+                        help="select2: rule variants, run in this order")
+    parser.add_argument("--chunk", type=int, default=32,
+                        help="select2: chunk size of the simulated execution")
     args = parser.parse_args(argv)
-    {"singles": singles, "select": select, "evaluate": evaluate, "report": report}[args.stage](args)
+    {"singles": singles, "select": select, "select2": select2, "evaluate": evaluate,
+     "report": report}[args.stage](args)
 
 
 if __name__ == "__main__":
