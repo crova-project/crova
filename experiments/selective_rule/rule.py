@@ -87,6 +87,16 @@ def cases(model, part):
 
 
 # -- running sweeps on the job's GPUs ------------------------------------------------------------
+def part(settings, spec):
+    """`--part K/N`: every N-th setting starting at K, so one stage can run as N separate jobs."""
+    if not spec:
+        return settings
+    k, n = (int(v) for v in spec.split("/"))
+    if not 0 <= k < n:
+        raise ValueError(f"--part needs 0 <= K < N, got {spec}")
+    return settings[k::n]
+
+
 def visible_gpus():
     gpus = os.environ.get("HIP_VISIBLE_DEVICES") or os.environ.get("CUDA_VISIBLE_DEVICES")
     if not gpus:
@@ -143,7 +153,7 @@ def singles(args):
     settings = ["native", "fp32"] + [f"on:{t}" for t in TYPES[args.model]]
     if args.time:
         config["time"] = True
-    sweep(config, settings, cases(args.model, "all"))
+    sweep(config, part(settings, args.part), cases(args.model, "all"))
 
 
 def select(args):
@@ -199,7 +209,7 @@ def evaluate(args):
         config["references"] = {"nvidia": config["references"]["nvidia"]}
         config.pop("exact")
         config["output"] = str(Path(args.output) / "evaluation")
-    sweep(config, settings, cases(args.model, "evaluation"))
+    sweep(config, part(settings, args.part), cases(args.model, "evaluation"))
 
 
 def spearman(x, y):
@@ -255,6 +265,7 @@ def main(argv=None):
     parser.add_argument("--model", required=True, choices=sorted(TYPES))
     parser.add_argument("--output", required=True)
     parser.add_argument("--time", action="store_true", help="singles: record forward times")
+    parser.add_argument("--part", help="singles, evaluate: run only settings K, K+N, ... (K/N)")
     args = parser.parse_args(argv)
     {"singles": singles, "select": select, "evaluate": evaluate, "report": report}[args.stage](args)
 
