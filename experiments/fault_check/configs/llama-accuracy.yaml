@@ -1,0 +1,4 @@
+# Full MMLU and ARC-Challenge test sets, letter scoring after "Answer:". Set per run: fault, output.
+model: llama
+benchmarks: [mmlu, arc]
+prompt: plain

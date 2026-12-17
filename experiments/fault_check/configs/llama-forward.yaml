@@ -1,0 +1,7 @@
+# Logits of a (possibly faulty) Llama-3.1-8B over the reference GPU's development responses.
+# Set per run: fault, output, references {nvidia: ..., healthy: <healthy logits>}.
+model: llama
+workload: runs/llama/nvidia/workload
+responses: runs/llama/nvidia/responses
+splits: [development]
+mode: teacher_forced
