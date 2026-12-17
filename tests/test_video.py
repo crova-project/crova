@@ -128,3 +128,29 @@ def test_launchers_point_at_existing_files():
     for name in ("bin/crova-video", "bin/crova-video-cuda", "tools/run.sh", "tools/build.sh", "tools/pool.sh",
                  "containers/run.conf"):
         assert (REPO / name).is_file(), name
+
+
+def test_move_failed_moves_unfinished_runs_aside(tmp_path, monkeypatch):
+    monkeypatch.setattr(campaign, "REPO", tmp_path)
+    cfg = {"campaign": "c"}
+
+    def mk(cond, pid):
+        out = Path("runs/c") / cond / f"{pid}_s1001"
+        return campaign.Run(cond, pid, "text", 1001, out, Path("noise/n.pt"), [])
+
+    done, failed, todo_with_log, todo = mk("a", "p000"), mk("a", "p001"), mk("a", "p002"), mk("a", "p003")
+    for r in (done, failed):
+        (tmp_path / r.out).mkdir(parents=True)
+    (tmp_path / done.out / "manifest.json").write_text("{}")
+    (tmp_path / failed.out / "final_latent.pt").write_text("partial")
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs/c_a_p001_s1001_20261218T010203Z.log").write_text("interrupted")
+    (tmp_path / "logs/c_a_p002_s1001_20261218T010203Z.log").write_text("died before mkdir")
+    assert campaign.move_failed(cfg, [done, failed, todo_with_log, todo]) == 2
+    assert done.state() == "done" and failed.state() == "todo"
+    assert not campaign.run_logs(cfg, failed) and not campaign.run_logs(cfg, todo_with_log)
+    moved = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file())
+    assert any(m.startswith("runs/c/_interrupted/") and m.endswith("a/p001_s1001/final_latent.pt")
+               for m in moved)
+    assert sum(m.startswith("logs/_interrupted/") for m in moved) == 2
+    assert campaign.log_name(cfg, failed) == "c_a_p001_s1001"

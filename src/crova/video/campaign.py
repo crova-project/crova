@@ -5,6 +5,7 @@ Runs on the host (standard library and PyYAML); every run itself goes through bi
   crova video-campaign plan  --config experiments/X/configs/Y.yaml             # list runs and their state
   crova video-campaign noise --config experiments/X/configs/Y.yaml --gpu 0     # make missing saved noise
   crova video-campaign run   --config experiments/X/configs/Y.yaml --gpus 0-7 [--only COND/PID_sSEED ...] [--shard K/N]
+                                                                      [--move-failed]
 
 (also `python -m crova.video.campaign ...` with src/ on PYTHONPATH). A campaign has no --set: the file is frozen into
 runs/<campaign>/campaign.yaml on first launch, so the file itself must be the whole configuration.
@@ -13,7 +14,10 @@ runs/<campaign>/campaign.yaml on first launch, so the file itself must be the wh
 one per Slurm allocation, sharing the filesystem) never start the same run.
 
 A run is done when its manifest.json exists. A run directory without a manifest is a failed run: the driver stops
-and names it rather than overwriting or skipping it. On first launch the driver
+and names it rather than overwriting or skipping it. With --move-failed (for a job resumed after preemption, whose
+interrupted run left such a directory), the driver first moves every unfinished run's directory and logs of this
+selection to runs/<campaign>/_interrupted/<UTC time>/ and logs/_interrupted/<UTC time>/, prints each move, and runs
+them again; nothing is deleted. On first launch the driver
 writes runs/<campaign>/campaign.yaml (a copy of the config and prompt set) and
 refuses to continue if a later config differs from it.
 
@@ -32,6 +36,7 @@ import subprocess
 import sys
 import threading
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
@@ -138,10 +143,10 @@ def parse_gpus(spec: str) -> list[int]:
 def log_name(cfg, run: Run) -> str:
     base = f"{cfg['campaign']}_{run.condition}_{run.prompt_id}_s{run.seed}"
     # tools/run.sh names logs NAME_<UTC time>.log (gpu-pool v1.7.0); older runs wrote NAME.log
-    old = sorted((REPO / "logs").glob(f"{base}.log")) + sorted((REPO / "logs").glob(f"{base}_[0-9]*T[0-9]*Z.log"))
+    old = run_logs(cfg, run)
     if old:
         raise RuntimeError(f"logs/{old[-1].name} exists but the run is not done; inspect it and the "
-                           f"run directory, then move both aside before rerunning")
+                           f"run directory, then move both aside (or rerun with --move-failed)")
     return base
 
 
@@ -177,7 +182,37 @@ def cmd_noise(cfg, runs, gpu: int):
             sys.exit(1)
 
 
-def cmd_run(config: Path, cfg, runs, gpus: list[int], only: list[str] | None, shard: tuple[int, int] | None):
+def run_logs(cfg, run: Run) -> list[Path]:
+    base = f"{cfg['campaign']}_{run.condition}_{run.prompt_id}_s{run.seed}"
+    return sorted((REPO / "logs").glob(f"{base}.log")) + sorted((REPO / "logs").glob(f"{base}_[0-9]*T[0-9]*Z.log"))
+
+
+def move_failed(cfg, runs: list[Run]) -> int:
+    """Move the directories and logs of unfinished runs aside (never delete); return how many runs were moved."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    moved = 0
+    for r in runs:
+        if r.state() == "done":
+            continue
+        logs = run_logs(cfg, r)
+        if r.state() == "todo" and not logs:
+            continue
+        if r.state() == "failed":
+            dest = REPO / "runs" / cfg["campaign"] / "_interrupted" / stamp / r.condition / r.out.name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            (REPO / r.out).rename(dest)
+            print(f"moved {r.out} -> {dest.relative_to(REPO)}", flush=True)
+        for log in logs:
+            dest = REPO / "logs" / "_interrupted" / stamp / log.name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            log.rename(dest)
+            print(f"moved logs/{log.name} -> {dest.relative_to(REPO)}", flush=True)
+        moved += 1
+    return moved
+
+
+def cmd_run(config: Path, cfg, runs, gpus: list[int], only: list[str] | None, shard: tuple[int, int] | None,
+            move: bool = False):
     if shard:
         k, n = shard
         runs = [r for i, r in enumerate(runs) if i % n == k]
@@ -186,6 +221,8 @@ def cmd_run(config: Path, cfg, runs, gpus: list[int], only: list[str] | None, sh
         if unknown:
             sys.exit(f"error: unknown runs: {', '.join(sorted(unknown))}")
         runs = [r for r in runs if r.name in only]
+    if move:
+        print(f"{move_failed(cfg, runs)} unfinished runs moved aside", flush=True)
     failed = [r.name for r in runs if r.state() == "failed"]
     if failed:
         sys.exit("error: failed runs (directory without manifest), move them aside first:\n  " + "\n  ".join(failed))
@@ -237,6 +274,8 @@ def main(argv=None):
     ap.add_argument("--gpus", help="run: e.g. 0-7 or 0,2,5")
     ap.add_argument("--only", nargs="+", help="run: COND/PID_sSEED names from 'plan'")
     ap.add_argument("--shard", help="run: K/N, this driver's share of the runs (0 <= K < N)")
+    ap.add_argument("--move-failed", action="store_true",
+                    help="run: first move unfinished runs' directories and logs aside (resuming after preemption)")
     args = ap.parse_args(argv)
     shard = None
     if args.shard:
@@ -255,7 +294,7 @@ def main(argv=None):
     else:
         if not args.gpus:
             ap.error("run needs --gpus")
-        cmd_run(config, cfg, runs, parse_gpus(args.gpus), args.only, shard)
+        cmd_run(config, cfg, runs, parse_gpus(args.gpus), args.only, shard, args.move_failed)
 
 
 if __name__ == "__main__":
