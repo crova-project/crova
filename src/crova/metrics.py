@@ -39,10 +39,12 @@ def case_stats(reference, target, *, experts_per_token=8, exact=None):
             raise ValueError("the exact run does not match the reference's responses")
         s.update(dec_a=0.0, dec_r=0.0, dec_c=0.0)
     for start in range(0, m, BLOCK):
-        a, b = zr[start:start + BLOCK].float(), zt[start:start + BLOCK].float()
+        # sums in double precision, as the paper's metric code: in float32 the pooled KL
+        # differs from it by up to 1e-4 relative
+        a, b = zr[start:start + BLOCK].double(), zt[start:start + BLOCK].double()
         if exact is not None:
             x = exact["logits"][start:start + BLOCK].double()
-            et, er = b.double() - x, a.double() - x
+            et, er = b - x, a - x
             s["dec_a"] += float(et.square().sum())
             s["dec_r"] += float(er.square().sum())
             s["dec_c"] += float((et * er).sum())
@@ -64,7 +66,7 @@ def case_stats(reference, target, *, experts_per_token=8, exact=None):
         s.update(router_slots=int(same_set.numel()), router_set_equal=int(same_set.sum()),
                  router_ord_equal=int(same_order.sum()),
                  router_positions_all_layers_equal=int(same_set.all(0).sum()),
-                 router_logit_sq_err=float((rr - rt).square().sum()),
+                 router_logit_sq_err=float((rr.double() - rt.double()).square().sum()),
                  router_logit_count=int(rr.numel()))
     return s
 
