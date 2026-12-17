@@ -1,0 +1,9 @@
+# Base settings for the selective-FP32 rule experiment on jais (experiments/selective_rule/README.md).
+# Reference outputs are imported with `crova import-reference` into runs/jais/nvidia.
+model: jais
+workload: runs/jais/nvidia/workload
+responses: runs/jais/nvidia/responses
+splits: [development]
+mode: prefix
+references:
+  nvidia: runs/jais/nvidia/logits

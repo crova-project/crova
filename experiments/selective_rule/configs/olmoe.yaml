@@ -1,0 +1,9 @@
+# Base settings for the selective-FP32 rule experiment on olmoe (experiments/selective_rule/README.md).
+# Reference outputs are imported with `crova import-reference` into runs/olmoe/nvidia.
+model: olmoe
+workload: runs/olmoe/nvidia/workload
+responses: runs/olmoe/nvidia/responses
+splits: [development]
+mode: teacher_forced
+references:
+  nvidia: runs/olmoe/nvidia/logits
