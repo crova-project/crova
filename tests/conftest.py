@@ -48,3 +48,26 @@ def make_workload(path, *, cases=6, prompt_length=5, eos=3, seed=0):
         "splits": {"train": [r["case_id"] for r in rows[:4]],
                    "development": [r["case_id"] for r in rows[4:]]}})
     return path
+
+
+@pytest.fixture(scope="session")
+def tiny_jais(tmp_path_factory):
+    from transformers import Jais2Config
+
+    return _save(tmp_path_factory, "jais", Jais2Config(
+        vocab_size=97, hidden_size=32, intermediate_size=64, num_hidden_layers=3,
+        num_attention_heads=4, num_key_value_heads=4, max_position_embeddings=128,
+        eos_token_id=3, bos_token_id=1, pad_token_id=0))
+
+
+@pytest.fixture(scope="session")
+def tiny_llama3(tmp_path_factory):
+    """A dense model with Llama-3 scaled RoPE, for the rope-scaling fault."""
+    from transformers import LlamaConfig
+
+    return _save(tmp_path_factory, "llama3", LlamaConfig(
+        vocab_size=97, hidden_size=32, intermediate_size=64, num_hidden_layers=2,
+        num_attention_heads=4, num_key_value_heads=2, max_position_embeddings=128,
+        rope_scaling={"rope_type": "llama3", "factor": 8.0, "low_freq_factor": 1.0,
+                      "high_freq_factor": 4.0, "original_max_position_embeddings": 32},
+        eos_token_id=3, bos_token_id=1, pad_token_id=0))

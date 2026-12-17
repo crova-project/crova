@@ -12,6 +12,8 @@ selective  compute only chosen parts in FP32, then return to BF16 at their outpu
            FP32 except the MLPs. As in layercast, linear weights stay stored in
            BF16 and are upcast inside each matmul; BF16 -> FP32 is exact, so this
            gives the same outputs as FP32-stored weights with less memory.
+sites      operator-level formats (sites.py), e.g. sites: "on:add1+add2+head"; the
+           finest-grained version of selective.
 """
 from __future__ import annotations
 
@@ -147,7 +149,7 @@ def adapt_selective(model, setting):
     return chosen
 
 
-def apply(model, precision, *, selective=None):
+def apply(model, precision, *, selective=None, sites=None):
     if precision == "bf16":
         return []
     if precision in ("fp16", "fp32"):
@@ -159,4 +161,13 @@ def apply(model, precision, *, selective=None):
         if not selective:
             raise ValueError("precision=selective needs a 'selective' setting, e.g. attn+norm")
         return adapt_selective(model, selective)
+    if precision == "sites":
+        if not sites:
+            raise ValueError("precision=sites needs a 'sites' setting, e.g. on:head")
+        from .sites import SiteExecutor
+
+        model.site_executor = SiteExecutor(model).set(sites)
+        return [sites]
+    if sites:
+        raise ValueError("'sites' is only used with precision=sites")
     raise ValueError(f"unknown precision: {precision}")

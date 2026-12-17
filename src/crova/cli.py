@@ -11,9 +11,11 @@ from . import io
 CONFIG_COMMANDS = {
     "workload": ("crova.workload", "build", "select and tokenize train/development questions"),
     "workload-extend": ("crova.workload", "extend", "grow a workload's training split"),
+    "import-reference": ("crova.importer", "run", "bring reference logits made elsewhere into crova"),
     "generate": ("crova.capture", "generate", "greedy responses"),
     "forward": ("crova.capture", "forward", "teacher-forced logits over given responses"),
     "compare": ("crova.capture", "compare", "pool reference-versus-target metrics"),
+    "sweep": ("crova.sweep", "run", "many operator-level precision settings in one model load"),
     "train-lora": ("crova.lora", "train", "train the output-head LoRA"),
     "accuracy": ("crova.accuracy", "evaluate", "multiple-choice accuracy on full test sets"),
     "cost": ("crova.cost", "measure", "runtime and peak GPU memory"),

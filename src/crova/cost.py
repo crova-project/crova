@@ -14,23 +14,21 @@ import torch
 from . import io
 from .accuracy import letter_ids, questions, score
 from .capture import mode_of, position_logits
-from .models import environment, experts_per_token, load_model, load_tokenizer
+from .models import environment, experts_per_token, load_from_config, load_tokenizer
 from .workload import Workload
 
 
 def _load(config):
     torch.cuda.synchronize()
     started = time.time()
-    model = load_model(config["model"], precision=config.get("precision", "bf16"),
-                       load=config.get("load", "cast"), selective=config.get("selective"),
-                       adapter=config.get("adapter"), device=config.get("device"))
+    model = load_from_config(config)
     torch.cuda.synchronize()
     return model, time.time() - started
 
 
 @torch.no_grad()
 def measure(config):
-    """config keys: model, precision, load, selective, adapter, benchmarks, prompt,
+    """config keys: model and the model options of models.CONFIG_KEYS, benchmarks, prompt,
     workload, responses (reference responses), output."""
     tokenizer = load_tokenizer(config["model"])
     record = {"config": config, "environment": environment()}

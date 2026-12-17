@@ -63,14 +63,18 @@ def numerics():
     torch.backends.cudnn.allow_tf32 = False
 
 
-def load_model(name, *, precision="bf16", load="cast", selective=None, adapter=None,
-               device=None):
+def load_model(name, *, precision="bf16", load="cast", selective=None, sites=None, adapter=None,
+               fault=None, matmul_order=None, device=None):
     """Load a causal LM for inference.
 
-    precision: bf16 (native), fp16, fp32, layercast or selective.
+    precision: bf16 (native), fp16, fp32, layercast, selective or sites.
     load: "cast" loads the BF16 checkpoint and converts it; "direct" asks
       transformers to load in the target dtype.
     selective: module selection for precision="selective" (see precision.py).
+    sites: operator-level setting for precision="sites" (see sites.py).
+    fault: a deliberate fault applied to the BF16 weights before anything else (see faults.py).
+    matmul_order: "native" or "reverse-chunks-<n>", a simulated second accumulation
+      order for every BF16 matmul (see accsim.py).
     adapter: optional PEFT output-head LoRA directory.
     device: "cuda" (default; fails if no GPU is visible) or "cpu".
     """
@@ -82,13 +86,33 @@ def load_model(name, *, precision="bf16", load="cast", selective=None, adapter=N
     model = AutoModelForCausalLM.from_pretrained(
         model_id, revision=revision, dtype=dtype, attn_implementation="eager")
     model.eval().requires_grad_(False)
-    P.apply(model, precision, selective=selective)
+    if fault not in (None, "healthy"):
+        from . import faults
+
+        faults.apply(model, fault)
+    P.apply(model, precision, selective=selective, sites=sites)
     if adapter:
         from peft import PeftModel
 
         model = PeftModel.from_pretrained(model, adapter, is_trainable=False)
         model.eval()
-    return model.to(resolve_device(device))
+    model = model.to(resolve_device(device))
+    from . import accsim
+
+    chunk = accsim.parse(matmul_order)
+    if chunk is not None:
+        if precision not in ("bf16", "sites"):
+            raise ValueError("matmul_order needs BF16 matmuls (precision bf16 or sites)")
+        accsim.simulate(model, chunk)
+    return model
+
+
+CONFIG_KEYS = ("precision", "load", "selective", "sites", "adapter", "fault", "matmul_order", "device")
+
+
+def load_from_config(config):
+    """load_model with the model options of a stage config (see load_model for each key)."""
+    return load_model(config["model"], **{k: config[k] for k in CONFIG_KEYS if k in config})
 
 
 def environment():

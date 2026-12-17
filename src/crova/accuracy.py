@@ -18,7 +18,7 @@ import torch
 
 from . import io
 from .capture import mode_of
-from .models import environment, load_model, load_tokenizer
+from .models import environment, load_from_config, load_tokenizer
 from .workload import LETTERS, Workload, load_benchmark, question_key, render
 
 CHOICE = re.compile(r"(?<![A-Za-z0-9])[A-E](?![A-Za-z0-9])")
@@ -53,12 +53,10 @@ def questions(config, tokenizer):
 
 @torch.no_grad()
 def evaluate(config):
-    """config keys: model, precision, load, selective, adapter, benchmarks, prompt,
+    """config keys: model and the model options of models.CONFIG_KEYS, benchmarks, prompt,
     output, exclude_workload (optional), shard/num_shards (optional)."""
     tokenizer = load_tokenizer(config["model"])
-    model = load_model(config["model"], precision=config.get("precision", "bf16"),
-                       load=config.get("load", "cast"), selective=config.get("selective"),
-                       adapter=config.get("adapter"), device=config.get("device"))
+    model = load_from_config(config)
     letters = letter_ids(tokenizer)
     rows, started = [], time.time()
     items = questions(config, tokenizer)

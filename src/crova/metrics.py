@@ -9,6 +9,9 @@ intervals can be computed afterwards. All arithmetic is FP32.
   kl                sum over positions of KL(p_reference || p_target)
   top1, ord5, set5  argmax, ordered top-5 and top-5 set agreement counts
   router_*          MoE only: agreement of the selected experts per layer and position
+  dec_a, dec_r, dec_c   with an exact run X (e.g. FP32): sums of (T-X)^2, (R-X)^2 and
+                    (T-X)(R-X), so sq_err = dec_a + dec_r - 2 dec_c. dec_a is the target's
+                    rounding, dec_r the reference's, dec_c the part the two share.
 """
 from __future__ import annotations
 
@@ -18,7 +21,7 @@ import torch
 BLOCK = 64  # positions per chunk, bounds memory for large vocabularies
 
 
-def case_stats(reference, target, *, experts_per_token=8):
+def case_stats(reference, target, *, experts_per_token=8, exact=None):
     zr, zt = reference["logits"], target["logits"]
     if zr.shape != zt.shape:
         raise ValueError(f"logit shapes differ: {tuple(zr.shape)} vs {tuple(zt.shape)}")
@@ -30,8 +33,19 @@ def case_stats(reference, target, *, experts_per_token=8):
          "nonfinite_target": int((~torch.isfinite(zt)).sum()),
          "equal_bits": (int((zr.view(torch.int16) == zt.view(torch.int16)).sum())
                         if zr.dtype == zt.dtype == torch.bfloat16 else None)}
+    if exact is not None:
+        if exact["logits"].shape != zr.shape or not torch.equal(exact["response"].long(),
+                                                                reference["response"].long()):
+            raise ValueError("the exact run does not match the reference's responses")
+        s.update(dec_a=0.0, dec_r=0.0, dec_c=0.0)
     for start in range(0, m, BLOCK):
         a, b = zr[start:start + BLOCK].float(), zt[start:start + BLOCK].float()
+        if exact is not None:
+            x = exact["logits"][start:start + BLOCK].double()
+            et, er = b.double() - x, a.double() - x
+            s["dec_a"] += float(et.square().sum())
+            s["dec_r"] += float(er.square().sum())
+            s["dec_c"] += float((et * er).sum())
         s["sq_err"] += float((b - a).square().sum())
         lr, lt = a.log_softmax(-1), b.log_softmax(-1)
         pr, pt = lr.exp(), lt.exp()
@@ -81,6 +95,10 @@ def summarize(per_case, rollouts=None, *, resamples=10000, seed=20260820):
         result[key] = float(x.sum() / denominator.sum())
         draws = x[index].sum(1) / denominator[index].sum(1)
         result[key + "_ci95"] = [float(np.percentile(draws, 2.5)), float(np.percentile(draws, 97.5))]
+    if "dec_a" in per_case[names[0]]:
+        cells = (positions * vocab).sum()
+        for key in ("dec_a", "dec_r", "dec_c"):
+            result[key] = float(_values(per_case, names, key).sum() / cells)
     for key in ("top1", "ord5", "set5"):
         total = _values(per_case, names, key).sum()
         result[key] = int(total)

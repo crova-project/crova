@@ -18,7 +18,11 @@ forward   logits at every response position of a given response.
              router_logits [layers, m, experts] for MoE models,
              hidden [m, d] (input of the output head) with save_hidden
           With `reference`, only per-case comparison statistics are written
-          (<case>.stats.json), so the target logits never touch disk.
+          (<case>.stats.json), so the target logits never touch disk. With
+          `references: {name: dir}` the same target is compared with several
+          references (stats in output/<name>/). With `exact` (logits of an exact
+          run, e.g. FP32) the statistics include the rounding decomposition
+          (metrics.py).
           With `topk`, only the top-K log-probabilities of the full-vocabulary
           softmax are written (topk_logprob, topk_index), e.g. for distillation.
           With `keep_positions` N, the forward covers the whole response but only
@@ -36,14 +40,12 @@ import torch
 from safetensors.torch import load_file, save_file
 
 from . import io, metrics
-from .models import environment, experts_per_token, load_model
+from .models import environment, experts_per_token, load_from_config
 from .workload import Workload
 
 
 def _model(config):
-    return load_model(config["model"], precision=config.get("precision", "bf16"),
-                      load=config.get("load", "cast"), selective=config.get("selective"),
-                      adapter=config.get("adapter"), device=config.get("device"))
+    return load_from_config(config)
 
 
 def _cases(config, workload):
@@ -135,15 +137,19 @@ def _run(model, ids, keep, *, save_hidden, moe):
     if save_hidden:
         head = model.get_output_embeddings()
         handle = head.register_forward_pre_hook(lambda _m, args: head_inputs.append(args[0]))
+    # operator sites bypass the router module and record its logits themselves
+    executor = getattr(model, "site_executor", None)
     try:
-        kwargs = {"output_router_logits": True} if moe else {}
+        kwargs = {"output_router_logits": True} if moe and executor is None else {}
         output = model(input_ids=ids, use_cache=False, logits_to_keep=keep, **kwargs)
     finally:
         if handle is not None:
             handle.remove()
     result = {"logits": output.logits[0, -keep:]}
-    router = getattr(output, "router_logits", None) if moe else None
-    if router is not None:
+    router = None
+    if moe:
+        router = executor.router_logits if executor is not None else output.router_logits
+    if router:
         result["router_logits"] = torch.stack([r.reshape(-1, r.shape[-1])[-keep:] for r in router])
     if save_hidden:
         result["hidden"] = head_inputs[-1][0, -keep:]
@@ -165,11 +171,28 @@ def position_logits(model, prompt, response, mode="teacher_forced", *, save_hidd
     return result
 
 
+def _references(config):
+    """`reference: DIR` (stats in the output directory) or `references: {name: DIR}` (stats in
+    output/<name>/), so one target forward is compared with several references."""
+    if config.get("reference") and config.get("references"):
+        raise ValueError("give either reference or references, not both")
+    if config.get("references"):
+        return {str(k): Path(v) for k, v in config["references"].items()}
+    if config.get("exact"):
+        if not config.get("reference"):
+            raise ValueError("exact needs a reference")
+    return {None: Path(config["reference"])} if config.get("reference") else {}
+
+
+def _stats_file(out, name, cid):
+    return io.case_file(out if name is None else Path(out) / name, cid, ".stats.json")
+
+
 @torch.no_grad()
 def forward(config):
     workload = Workload(config["workload"])
     responses = Path(config["responses"])
-    reference = Path(config["reference"]) if config.get("reference") else None
+    references = _references(config)
     out = Path(config["output"])
     out.mkdir(parents=True, exist_ok=True)
     model = _model(config)
@@ -180,8 +203,10 @@ def forward(config):
     started = time.time()
     cases = _cases(config, workload)
     for k, cid in enumerate(cases):
-        target = io.case_file(out, cid, ".stats.json" if reference else ".safetensors")
-        if target.exists():
+        if references:
+            if all(_stats_file(out, name, cid).exists() for name in references):
+                continue
+        elif io.case_file(out, cid, ".safetensors").exists():
             continue
         response = io.read_json(io.case_file(responses, cid, ".json"))["response"]
         values = position_logits(model, workload.cases[cid]["input_ids"], response, mode,
@@ -190,21 +215,24 @@ def forward(config):
             n = config["keep_positions"]
             values = {k: (v[:, :n] if k == "router_logits" else v[:n]).contiguous()
                       for k, v in values.items()}
-        if reference:
-            ref = load_file(str(io.case_file(reference, cid, ".safetensors")))
-            stats = metrics.case_stats(ref, values, experts_per_token=k_experts)
-            if config.get("round_to_bf16"):
-                rounded = {**values, "logits": values["logits"].to(torch.bfloat16)}
-                stats["rounded_bf16"] = metrics.case_stats(ref, rounded,
-                                                           experts_per_token=k_experts)
-            io.write_json(target, stats)
+        if references:
+            exact = (load_file(str(io.case_file(config["exact"], cid, ".safetensors")))
+                     if config.get("exact") else None)
+            for name, directory in references.items():
+                ref = load_file(str(io.case_file(directory, cid, ".safetensors")))
+                stats = metrics.case_stats(ref, values, experts_per_token=k_experts, exact=exact)
+                if config.get("round_to_bf16"):
+                    rounded = {**values, "logits": values["logits"].to(torch.bfloat16)}
+                    stats["rounded_bf16"] = metrics.case_stats(ref, rounded, experts_per_token=k_experts,
+                                                               exact=exact)
+                io.write_json(_stats_file(out, name, cid), stats)
         else:
             if config.get("topk"):
                 values.pop("router_logits", None)  # not needed for distillation targets
                 logprobs = values.pop("logits").float().log_softmax(-1)
                 top, index = logprobs.topk(config["topk"], dim=-1)
                 values.update(topk_logprob=top.contiguous(), topk_index=index.int().contiguous())
-            save_file(values, str(target))
+            save_file(values, str(io.case_file(out, cid, ".safetensors")))
         if k % 10 == 0:
             print(f"[forward] {k + 1}/{len(cases)} positions={len(response)} "
                   f"{time.time() - started:.0f}s", flush=True)
