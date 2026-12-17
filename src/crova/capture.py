@@ -131,7 +131,13 @@ def generate(config):
 
 
 def _run(model, ids, keep, *, save_hidden, moe):
-    """One forward without cache; returns the last `keep` positions' outputs."""
+    """One forward without cache; returns the last `keep` positions' outputs.
+
+    The output head runs on every position and the last `keep` rows are taken afterwards,
+    except for keep=1. A head computed on fewer rows is a matmul of another shape, which
+    BF16 GEMM libraries may evaluate with another kernel: on MI210, `logits_to_keep=m`
+    changes 0.01-0.04% of the logits. Computing all rows reproduces the reference captures
+    (teacher-forced: full logits; prefix: one row) bit for bit."""
     head_inputs = []
     handle = None
     if save_hidden:
@@ -141,7 +147,7 @@ def _run(model, ids, keep, *, save_hidden, moe):
     executor = getattr(model, "site_executor", None)
     try:
         kwargs = {"output_router_logits": True} if moe and executor is None else {}
-        output = model(input_ids=ids, use_cache=False, logits_to_keep=keep, **kwargs)
+        output = model(input_ids=ids, use_cache=False, logits_to_keep=1 if keep == 1 else 0, **kwargs)
     finally:
         if handle is not None:
             handle.remove()
