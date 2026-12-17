@@ -33,7 +33,9 @@ def score(model, tokenizer, row, input_ids, style, *, letters=None, max_new_toke
     device = next(model.parameters()).device
     ids = torch.tensor([input_ids], device=device)
     if style == "plain":
-        logits = model(input_ids=ids, use_cache=False, logits_to_keep=1).logits[0, -1].float()
+        # the head runs on every position, as in the reference scoring: a one-row head is a
+        # GEMM of another shape and can round differently (see capture._run)
+        logits = model(input_ids=ids, use_cache=False).logits[0, -1].float()
         candidates = logits[letters[:len(row["choices"])]]
         return LETTERS[int(candidates.argmax())], bool(torch.isfinite(candidates).all())
     output = model.generate(ids, attention_mask=torch.ones_like(ids), do_sample=False,
