@@ -4,8 +4,9 @@
       --faults w12 w10 w8 w6 w5 w4 eps=1e-6 head=16:0 rope-scaling-off
 
 Expects for every fault and for `healthy`:
-  RUNS/<fault>/accuracy.json            crova accuracy output (rows in benchmark order)
-  RUNS/<fault>/forward/nvidia/*.stats.json, RUNS/<fault>/forward/healthy/*.stats.json
+  RUNS/<folder>/accuracy.json          crova accuracy output (rows in benchmark order)
+  RUNS/<folder>/forward/nvidia/*.stats.json, RUNS/<folder>/forward/healthy/*.stats.json
+where <folder> is the fault with '=' and ':' replaced by '_'.
 ACC.json is the reference GPU's accuracy output in the same format and order.
 
 Detection rules (fixed before the run):
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from math import comb
 from pathlib import Path
 
@@ -40,6 +42,11 @@ def mcnemar(x, y):
     b = sum(a and not c for a, c in zip(x, y))
     c = sum(c and not a for a, c in zip(x, y))
     return binomial_two_sided(b, b + c), b, c
+
+
+def folder(fault):
+    """Output folder name of a fault ('head=16:0' -> 'head_16_0'; some file systems refuse ':')."""
+    return re.sub(r"[=:]", "_", fault)
 
 
 def rows(path):
@@ -74,7 +81,7 @@ def analyze(runs, reference_accuracy, faults):
     healthy_kl = sum(s["kl"] for s in healthy_nv.values())
     report = {}
     for fault in ["healthy", *faults]:
-        target = rows(Path(runs) / fault / "accuracy.json")
+        target = rows(Path(runs) / folder(fault) / "accuracy.json")
         by_benchmark(target, reference)
         entry = {"benchmarks": {}}
         acc_hit = ans_hit = False
@@ -92,8 +99,8 @@ def analyze(runs, reference_accuracy, faults):
                 "reference_accuracy": 100 * sum(right_r) / len(idx),
                 "correct_to_wrong": wrong_now, "wrong_to_correct": right_now, "accuracy_p": p_acc,
                 "answers_changed": sum(diff_t), "answers_changed_healthy": sum(diff_h), "answers_p": p_ans}
-        nv = forward_stats(Path(runs) / fault / "forward" / "nvidia")
-        same = forward_stats(Path(runs) / fault / "forward" / "healthy")
+        nv = forward_stats(Path(runs) / folder(fault) / "forward" / "nvidia")
+        same = forward_stats(Path(runs) / folder(fault) / "forward" / "healthy")
         if nv.keys() != healthy_nv.keys():
             raise ValueError(f"{fault}: response set differs from healthy")
         above = sum(nv[k]["kl"] > healthy_nv[k]["kl"] for k in nv)
