@@ -21,8 +21,13 @@ import torch
 BLOCK = 64  # positions per chunk, bounds memory for large vocabularies
 
 
-def case_stats(reference, target, *, experts_per_token=8, exact=None):
-    zr, zt = reference["logits"], target["logits"]
+def case_stats(reference, target, *, experts_per_token=8, exact=None, device=None):
+    """Per-case agreement statistics. The double-precision sums run on `device` (default: the
+    GPU when there is one; the result differs from a CPU run only in summation order, about
+    1e-15 relative). Argmax and top-k always run on the CPU, whose tie-breaking is fixed."""
+    if device is None:
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    zr, zt = reference["logits"].cpu(), target["logits"].cpu()
     if zr.shape != zt.shape:
         raise ValueError(f"logit shapes differ: {tuple(zr.shape)} vs {tuple(zt.shape)}")
     if not torch.equal(reference["response"].long(), target["response"].long()):
@@ -41,9 +46,10 @@ def case_stats(reference, target, *, experts_per_token=8, exact=None):
     for start in range(0, m, BLOCK):
         # sums in double precision, as the paper's metric code: in float32 the pooled KL
         # differs from it by up to 1e-4 relative
-        a, b = zr[start:start + BLOCK].double(), zt[start:start + BLOCK].double()
+        a = zr[start:start + BLOCK].to(device).double()
+        b = zt[start:start + BLOCK].to(device).double()
         if exact is not None:
-            x = exact["logits"][start:start + BLOCK].double()
+            x = exact["logits"][start:start + BLOCK].to(device).double()
             et, er = b - x, a - x
             s["dec_a"] += float(et.square().sum())
             s["dec_r"] += float(er.square().sum())
@@ -53,6 +59,7 @@ def case_stats(reference, target, *, experts_per_token=8, exact=None):
         pr, pt = lr.exp(), lt.exp()
         s["prob_sq_err"] += float((pt - pr).square().sum())
         s["kl"] += float((pr * (lr - lt)).sum())
+        a, b = zr[start:start + BLOCK].float(), zt[start:start + BLOCK].float()
         s["top1"] += int((a.argmax(-1) == b.argmax(-1)).sum())
         ir, it = a.topk(5, dim=-1).indices, b.topk(5, dim=-1).indices
         s["ord5"] += int((ir == it).all(-1).sum())
