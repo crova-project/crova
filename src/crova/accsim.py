@@ -142,13 +142,13 @@ class SimulatedOrder(TorchFunctionMode):
         self.counts = {"linear": 0, "matmul": 0, "grouped": 0, "fp32": 0}
         self._moe = self._original = None
 
-    def _grouped_mm(self, inputs, weight, offsets):
+    def _grouped_mm(self, inputs, weight, offs):  # transformers passes offs by keyword
         if inputs.dtype != B or weight.dtype != B:
             raise TypeError(f"grouped matmul in {inputs.dtype} x {weight.dtype}")
         self.counts["grouped"] += 1
         out = torch.zeros(inputs.shape[0], weight.shape[2], device=inputs.device, dtype=B)
         start = 0
-        for expert, end in enumerate(offsets.tolist()):
+        for expert, end in enumerate(offs.tolist()):
             if end > start:
                 out[start:end] = matmul(inputs[start:end], weight[expert], self.chunk)
             start = end

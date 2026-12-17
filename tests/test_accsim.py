@@ -48,3 +48,15 @@ def test_model_forward_differs_slightly(tiny_dense):
         a, b = native(input_ids=ids).logits, simulated(input_ids=ids).logits
     assert simulated.simulated_order.counts["linear"] > 0
     assert (a.float() - b.float()).abs().max() < 0.5
+
+
+@gpu
+def test_moe_experts_go_through_the_kernel(tiny_moe):
+    from crova.models import load_model
+
+    ids = torch.tensor([[5, 17, 42, 8, 60, 11]], device="cuda")
+    simulated = load_model(tiny_moe, matmul_order="reverse-chunks-32")
+    with torch.no_grad():
+        logits = simulated(input_ids=ids).logits
+    assert torch.isfinite(logits).all()
+    assert simulated.simulated_order.counts["grouped"] > 0
