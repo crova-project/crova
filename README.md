@@ -77,6 +77,18 @@ split the work across GPUs.
 Both compute the same function with different rounding paths. `prefix` is
 slower (one forward per token) but each position depends only on its own
 prefix. The Jais configs use `prefix` and the others `teacher_forced`.
+`teacher_forced` runs the output head on every position of the sequence and
+keeps the response rows: a head run on fewer rows is a GEMM of another shape,
+which can round differently.
+
+Reference logits produced by other code can be brought into this layout:
+
+```bash
+crova import-reference --config import.yaml
+# output, model, eos_token_id, logits (directory of <case>.safetensors with logits
+# and response or response_tokens), prompts (JSON {case: token IDs}, when the
+# files do not hold prompt_ids), optional cases, split
+```
 
 ### 3. Target GPU: measure the mismatch
 
@@ -90,6 +102,18 @@ crova compare --config configs/jais/compare.yaml                        # pooled
 Reported metrics: raw-logit MSE, probability MSE, forward KL, top-1, ordered
 top-5 and top-5 set agreement, bit-identical BF16 logits, whole-response
 agreement, and for MoE models expert-selection agreement per layer and position.
+Sums are taken in double precision.
+
+One target run can be compared with several references at once, and with the
+logits of an exact (FP32) run the squared difference is split into rounding
+terms, `||A - R||^2 = a + r - 2c` with `a = ||A - X||^2`, `r = ||R - X||^2` and
+`c = <A - X, R - X>` (reported as `dec_a`, `dec_r`, `dec_c`):
+
+```bash
+crova forward --config configs/llama/forward-target.yaml \
+  --set 'references={nvidia: runs/llama/nvidia/logits, other: runs/llama/other/logits}' \
+  --set exact=runs/llama/amd/fp32/logits
+```
 
 Compare two targets question by question (paired bootstrap):
 
@@ -117,6 +141,35 @@ records statistics after rounding the logits to BF16.
 crova forward --config configs/jais/forward-target.yaml \
   --set precision=selective --set selective=attn+norm --set output=runs/jais/amd/attn-norm/stats
 ```
+
+`precision: sites` sets the format of each operator separately (Jais, Llama and
+OLMoE; BF16 weights, eager attention). The setting is `native`, `fp32`,
+`on:<sites>` (these in FP32, the rest native) or `off:<sites>` (these native, the
+rest FP32), optionally restricted to layers with `@<first>-<last>`. Sites are
+operators such as `norm1`, `q`, `k`, `v`, `rope`, `qk`, `softmax`, `av`, `o`,
+`add1`, `norm2`, `gate`, `up`, `act`, `mul`, `down`, `add2`, `router`, `experts`,
+`final_norm`, `head`, and groups such as `attn`, `mlp`, `moe`, `residual`, `block`
+(`crova.sites`). With every site native the logits are bit-identical to the
+transformers forward. `crova sweep` runs many settings with one model load:
+
+```bash
+crova sweep --config configs/llama/forward-target.yaml \
+  --set 'settings=[native, fp32, "on:head", "on:add1+add2+norm2+qk"]' \
+  --set 'references={nvidia: runs/llama/nvidia/logits}' --set output=runs/llama/sites
+```
+
+`matmul_order: reverse-chunks-<n>` (BF16 or sites, GPU with Triton) computes every
+matmul with another accumulation order: the reduction is cut into chunks of n,
+each chunk accumulated in FP32, the FP32 partial sums added in reverse order and
+the result rounded once to BF16. It gives a second BF16 execution on the same
+GPU (`crova.accsim`).
+
+`fault` (any model-loading config) applies a known fault to the weights or
+configuration, for checking whether a measure can tell a faulty copy of a model
+from a healthy one: `w<bits>` (linear weights of every block rounded to that many
+bits, one scale per output row), `eps=<value>` (norm epsilon), `head=<layer>:<head>`
+(one attention head switched off), `bias=<layer>`, `rope-scaling-off`
+(`crova.faults`).
 
 ### 5. Output-head LoRA
 
@@ -207,6 +260,25 @@ one or more inputs [..., K]. The paper uses the input and weight of the first
 | `logits/<case>.safetensors` | `logits` [positions, vocab], `response`, optional `router_logits`, `hidden` |
 | `stats/<case>.stats.json` | per-case sums used for pooled metrics and bootstrap intervals |
 | `lora/<profile>/` | `normalizers.json`, `progress.jsonl`, `adapter/` |
+
+## Running on a GPU node
+
+`tools/pool.sh` is a file-based job queue: one runner per GPU (or GPU group)
+takes jobs from `.pool/main.txt` in order, so jobs keep running after logout.
+
+```bash
+mkdir -p .pool/runners
+for g in 0 1 2 3; do
+  setsid -f bash tools/pool.sh run $g main >> .pool/runners/main_g$g.log 2>&1 < /dev/null
+done
+bash tools/pool.sh submit llama_native 'crova forward --config configs/llama/forward-target.yaml'
+bash tools/pool.sh submit -a ok:llama_native llama_report 'crova compare --config configs/llama/compare.yaml'
+bash tools/pool.sh status
+```
+
+`.pool/config.sh` may set `SETUP=` (for example, activating the environment);
+runners read it when they start. `experiments/` holds the scripts of
+individual studies.
 
 ## Tests
 
