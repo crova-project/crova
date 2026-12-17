@@ -6,3 +6,15 @@ __pycache__/
 runs/
 *.safetensors
 wandb/
+# Video models: regenerable inputs and outputs (README, "Video models")
+noise/
+logs/
+/third_party
+*.sif
+*.sif.sha256
+*.sif.build.txt
+*.sif.partial
+containers/.singularity-cache/
+/containers/.build-cache/
+*.pt
+*.npy

@@ -1,0 +1,36 @@
+Bootstrap: localimage
+From: base.sif
+
+%labels
+    Project wm_vendor_mismatch
+    Stage cosmos
+
+%files
+    diffusers.lock.txt /opt/locks/diffusers.lock.txt
+
+%post
+    set -eu
+    # opencv-python (a cosmos-guardrail dependency) needs these system libraries at import time.
+    apt-get update
+    apt-get install -y --no-install-recommends libxcb1 libgl1 libglib2.0-0
+    rm -rf /var/lib/apt/lists/*
+    # Cosmos-Predict2.5-2B with NVIDIA's guardrail (docs/notes/2026-10-19-cosmos-guardrail.md, option a): the
+    # diffusers image's exact versions, plus cosmos-guardrail 0.3.2 and its dependencies, resolved with the diffusers
+    # lock as constraints so no package of the Wan environment changes. Separate from diffusers.sif so the Wan
+    # campaigns' image is untouched. The resolved set is frozen to containers/cosmos.lock.txt after the build.
+    /opt/uv/uv pip install --python /opt/venv/bin/python --no-cache \
+        --index-url https://download.pytorch.org/whl/rocm7.1 \
+        --extra-index-url https://pypi.org/simple \
+        --index-strategy unsafe-best-match \
+        -r /opt/locks/diffusers.lock.txt
+    /opt/uv/uv pip install --python /opt/venv/bin/python --no-cache \
+        --index-url https://download.pytorch.org/whl/rocm7.1 \
+        --extra-index-url https://pypi.org/simple \
+        --index-strategy unsafe-best-match \
+        --constraint /opt/locks/diffusers.lock.txt \
+        cosmos-guardrail==0.3.2
+    /opt/uv/uv pip freeze --python /opt/venv/bin/python > /opt/locks/cosmos.lock.txt
+
+%environment
+    export PATH=/opt/venv/bin:/opt/uv:$PATH
+    export PYTHONNOUSERSITE=1

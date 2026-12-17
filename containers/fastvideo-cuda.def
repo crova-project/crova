@@ -1,0 +1,36 @@
+Bootstrap: localimage
+From: base-cuda.sif
+
+# CUDA counterpart of fastvideo.def: the same lock file with only the ROCm-specific lines changed
+# (containers/cuda-lock.sh), and FastVideo from third_party/ at the same pinned commit plus patches/
+# (containers/fetch_third_party.sh). No amdsmi library. CUDA_TAG comes from containers/build-cuda.sh.
+
+%labels
+    Project wm_vendor_mismatch
+    Stage fastvideo-cuda
+    CudaTag {{ CUDA_TAG }}
+
+%files
+    fastvideo.lock.txt /opt/locks/fastvideo.lock.txt
+    cuda-lock.sh /opt/locks/cuda-lock.sh
+    ../third_party/FastVideo /opt/FastVideo
+
+%post
+    set -eu
+    grep -q 'np.asarray(sigmas, dtype=np.float64)' /opt/FastVideo/fastvideo/models/schedulers/scheduling_flow_unipc_multistep.py
+    bash /opt/locks/cuda-lock.sh {{ CUDA_TAG }} /opt/locks/fastvideo.lock.txt /opt/locks/fastvideo-cuda.txt
+    /opt/uv/uv pip install --python /opt/venv/bin/python --no-cache \
+        --index-url https://download.pytorch.org/whl/{{ CUDA_TAG }} \
+        --extra-index-url https://pypi.org/simple \
+        --index-strategy unsafe-best-match \
+        -r /opt/locks/fastvideo-cuda.txt
+    # Editable so fastvideo.__file__ stays under /opt/FastVideo (run manifests read .upstream_commit there).
+    /opt/uv/uv pip install --python /opt/venv/bin/python --no-cache --no-deps -e /opt/FastVideo
+    /opt/uv/uv pip freeze --python /opt/venv/bin/python > /opt/locks/fastvideo-cuda.frozen.txt
+    /opt/venv/bin/python -c "import torch; assert torch.version.cuda, 'torch has no CUDA'; print('torch', torch.__version__, 'cuda', torch.version.cuda)"
+
+%environment
+    export PATH=/opt/venv/bin:/opt/uv:$PATH
+    export PYTHONNOUSERSITE=1
+    # Never let FastVideo pick an attention backend silently (as on AMD).
+    export FASTVIDEO_ATTENTION_BACKEND=TORCH_SDPA

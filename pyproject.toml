@@ -78,3 +78,9 @@ line-length = 110
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
 ignore = ["B905"]
+
+[tool.ruff.lint.per-file-ignores]
+# The video code is kept as it produced the recorded runs (lines up to 180 characters, compact statements);
+# restyling it is a separate change, made after the reference hashes are reproduced with it.
+"src/crova/video/**" = ["E501", "E702", "E731", "E741", "UP031", "B023"]
+"experiments/video_*/**" = ["E501", "E702", "E731", "E741", "UP031", "B023"]

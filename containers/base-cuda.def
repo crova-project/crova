@@ -1,0 +1,30 @@
+Bootstrap: docker
+From: ubuntu:22.04
+
+# CUDA counterpart of base.def for the NVIDIA (A100) cluster, built by containers/build-cuda.sh.
+# Same OS and Python as the AMD images, without the ROCm-only parts. The NVIDIA driver libraries
+# come from the host at run time (--nv), never from the image.
+
+%labels
+    Project wm_vendor_mismatch
+    Stage base-cuda
+
+%post
+    set -eu
+    # apt cannot switch to the _apt user under --fakeroot; keep apt as (fake) root.
+    echo 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/99-no-sandbox-user
+    apt-get update
+    # libatomic1: required by torch's libraries (absent from minimal ubuntu:22.04).
+    apt-get install -y --no-install-recommends ca-certificates curl libatomic1
+    rm -rf /var/lib/apt/lists/*
+
+    curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/opt/uv UV_NO_MODIFY_PATH=1 sh
+    UV_PYTHON_INSTALL_DIR=/opt/python /opt/uv/uv python install 3.12
+    UV_PYTHON_INSTALL_DIR=/opt/python /opt/uv/uv venv --python 3.12 /opt/venv
+
+%environment
+    export PATH=/opt/venv/bin:/opt/uv:$PATH
+    export PYTHONNOUSERSITE=1
+
+%runscript
+    exec "$@"

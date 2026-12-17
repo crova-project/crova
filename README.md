@@ -14,6 +14,9 @@ Supported models: Jais-2-8B-Chat, OLMoE-1B-7B, Llama-3.1-8B-Instruct and
 Qwen1.5-MoE-A2.7B-Chat (pinned revisions in `src/crova/models.py`), plus
 OLMo-1B as a distillation student. Any Hugging Face causal LM path also works.
 
+The same study for video generation models (Wan 2.2 TI2V-5B, Cosmos-Predict2.5-2B) is in
+[Video models](#video-models).
+
 ## Install
 
 Requires Python 3.10+ and [uv](https://docs.astral.sh/uv/).
@@ -197,6 +200,75 @@ crova matmul-inspect --config configs/matmul/inspect.yaml   # MFMA/MMA instructi
 The operands file is a safetensors file with BF16 tensors `weight` [N, K] and
 one or more inputs [..., K]. The paper uses the input and weight of the first
 `q_proj` of SmolLM2-135M for a 27-token prompt (M=27, N=K=576).
+
+## Video models
+
+The same questions for video generation: does an AMD GPU reproduce the NVIDIA reference video of
+the same model from the same starting noise, where does the difference come from, and what reduces
+it. Models: Wan 2.2 TI2V-5B (through `diffusers`, and through FastVideo as a second stack) and
+Cosmos-Predict2.5-2B. The code is `src/crova/video/`; each study is a folder in `experiments/video_*`.
+
+### Environments
+
+Video runs need diffusers, FastVideo and the scorers at exact versions, with ROCm or CUDA builds,
+so they run inside Apptainer/Singularity images rather than the uv environment. The images hold
+dependencies only: code comes from the repository at run time (`src/` is put on `PYTHONPATH`).
+
+```bash
+containers/fetch_third_party.sh            # pinned FastVideo and VideoAlign sources, plus patches/
+containers/build.sh base diffusers fastvideo cosmos scorer vbench   # AMD (on a GPU node)
+containers/build-cuda.sh cu128 base diffusers fastvideo           # NVIDIA
+```
+
+Every image records its recipe, lock file and SHA-256 (`tools/build.sh`); an existing image is
+replaced only with `--force`.
+
+### Running
+
+Every run goes through `bin/crova-video` (AMD) or `bin/crova-video-cuda` (NVIDIA), which wrap
+`tools/run.sh` with `containers/run.conf`: a clean environment, offline Hugging Face, one explicit
+GPU, a log at `logs/NAME_<UTC time>.log` that is never overwritten, and the commit, dirty flag and
+image SHA-256 recorded. On AMD, MIOpen picks convolution algorithms by rule, never by timing (a fresh
+find database per run with `MIOPEN_FIND_MODE=FAST`), so decoded frames do not depend on what an
+earlier run on the node left behind.
+
+```bash
+# Starting noise is drawn on the CPU and saved, so both vendors start from the same tensor
+bin/crova-video --gpu 0 --log noise diffusers crova.video.generate.noise \
+  --seed 1001 --frames 121 --out noise/wan5b_480x832x121_seed1001.pt
+# One run
+bin/crova-video --gpu 0 --log fox diffusers crova.video.generate.wan_diffusers \
+  --noise noise/wan5b_480x832x121_seed1001.pt --prompt "..." --frames 121 --out runs/fox
+```
+
+A campaign expands a YAML config (model, prompt set, seeds, conditions) into runs and spreads them
+over GPUs. A run is done when its `manifest.json` exists; the config is frozen into
+`runs/<campaign>/campaign.yaml` on first launch.
+
+```bash
+crova video-campaign plan  --config experiments/video_bridge/configs/wan5b-bridge-v2.yaml
+crova video-campaign noise --config experiments/video_bridge/configs/wan5b-bridge-v2.yaml --gpu 0
+crova video-campaign run   --config experiments/video_bridge/configs/wan5b-bridge-v2.yaml --gpus 0-3
+```
+
+Each run writes `final_latent.pt`, `video.mp4` and a manifest with the SHA-256 of every step
+latent, of the float decoder frames and of the 8-bit frames; full runs (`full_seeds`) also keep
+`step_latents/` and `frames.npy`. Prompt sets are in `configs/video/prompts/`
+(`crova.video.draw_prompts` draws them from VBench's per-category lists).
+
+| module | purpose |
+|---|---|
+| `crova.video.generate` | noise, Wan (diffusers, FastVideo), Cosmos, VAE decoding of saved latents |
+| `crova.video.score` | VideoReward and VBench quality dimensions |
+| `crova.video.analyze` | run comparisons: step hashes, frames, cross-vendor families, selection, LPIPS |
+| `crova.video.checks` | environment checks and wrappers that change kernel selection (MIOpen, cuDNN) |
+
+### Job queue
+
+`tools/pool.sh` ([gpu-pool](https://github.com/Erland366/gpu-pool) v2.3.0, `tools/gpu-pool.version`)
+queues jobs on an allocated node: `bash tools/pool.sh start --gpus 0,1,2,3` starts a runner, and
+`bash tools/pool.sh submit --name NAME --gpus N [--after ok:OTHER] -- 'COMMAND'` adds a job, which
+finds its GPUs in `$CUDA_VISIBLE_DEVICES` (e.g. `--gpus $CUDA_VISIBLE_DEVICES` for a campaign).
 
 ## Output layout
 

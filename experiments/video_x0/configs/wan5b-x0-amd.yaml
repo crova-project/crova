@@ -1,0 +1,23 @@
+# Wan 2.2 TI2V-5B on AMD, keeping the scheduler's predicted clean latent (x0) at every step.
+# Run with: crova video-campaign {plan,noise,run} --config experiments/video_x0/configs/wan5b-x0-amd.yaml
+
+campaign: wan5b-x0-amd
+model: Wan-AI/Wan2.2-TI2V-5B-Diffusers
+prompts: configs/video/prompts/vbench48_v1.yaml
+height: 480
+width: 832
+frames: 121
+fps: 24
+steps: 50
+guidance: 5.0
+negative_prompt: 色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走
+noise: noise/wan5b_480x832x121_seed{seed}.pt
+prompt_ids: [p001, p002, p003, p004, p005, p007, p008, p009, p010, p011, p012, p013, p015, p016, p017, p018, p020, p021, p022, p023, p024, p026, p027, p028, p029, p031, p032, p033, p034, p035, p037, p038, p039, p040, p041, p043, p044, p045, p046, p047]
+seeds: [1001, 1002, 1003]
+full_seeds: []
+prediction_seeds: [1001, 1002, 1003]
+conditions:
+  rule:
+    image: diffusers
+    target: crova.video.generate.wan_diffusers
+    args: []

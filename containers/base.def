@@ -1,0 +1,39 @@
+Bootstrap: docker
+From: ubuntu:22.04
+
+%labels
+    Project wm_vendor_mismatch
+    Stage base
+
+%post
+    set -eu
+    # apt cannot switch to the _apt user under --fakeroot; keep apt as (fake) root.
+    echo 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/99-no-sandbox-user
+    apt-get update
+    # libatomic1: required by torch's libraries (absent from minimal ubuntu:22.04).
+    apt-get install -y --no-install-recommends ca-certificates curl libatomic1
+    rm -rf /var/lib/apt/lists/*
+
+    # GPU marketing names: torch's bundled libdrm_amdgpu reads
+    # /opt/amdgpu/share/libdrm/amdgpu.ids. Without it torch reports the MI210 as
+    # "AMD Radeon Graphics". Ubuntu 22.04's libdrm-common predates the MI210 entry,
+    # so take amdgpu.ids from Ubuntu 24.04's libdrm-common, pinned by checksum.
+    DRM_DEB=libdrm-common_2.4.125-1ubuntu0.1~24.04.2_all.deb
+    DRM_SHA256=0b60996bc18fa1545e60a47bb0fe1a7f360ec06fe62ba35fb8d8ba2a54e62166
+    curl -sSfL -o /tmp/$DRM_DEB http://archive.ubuntu.com/ubuntu/pool/main/libd/libdrm/$DRM_DEB
+    echo "$DRM_SHA256  /tmp/$DRM_DEB" | sha256sum -c -
+    dpkg-deb -x /tmp/$DRM_DEB /tmp/libdrm-common
+    install -D -m 0644 /tmp/libdrm-common/usr/share/libdrm/amdgpu.ids /opt/amdgpu/share/libdrm/amdgpu.ids
+    grep -q "AMD Instinct MI210" /opt/amdgpu/share/libdrm/amdgpu.ids
+    rm -rf /tmp/$DRM_DEB /tmp/libdrm-common
+
+    curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/opt/uv UV_NO_MODIFY_PATH=1 sh
+    UV_PYTHON_INSTALL_DIR=/opt/python /opt/uv/uv python install 3.12
+    UV_PYTHON_INSTALL_DIR=/opt/python /opt/uv/uv venv --python 3.12 /opt/venv
+
+%environment
+    export PATH=/opt/venv/bin:/opt/uv:$PATH
+    export PYTHONNOUSERSITE=1
+
+%runscript
+    exec "$@"

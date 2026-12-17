@@ -1,0 +1,29 @@
+Bootstrap: localimage
+From: base-cuda.sif
+
+# CUDA counterpart of diffusers.def: the same lock file with only the ROCm-specific lines changed
+# (containers/cuda-lock.sh). CUDA_TAG comes from containers/build-cuda.sh.
+
+%labels
+    Project wm_vendor_mismatch
+    Stage diffusers-cuda
+    CudaTag {{ CUDA_TAG }}
+
+%files
+    diffusers.lock.txt /opt/locks/diffusers.lock.txt
+    cuda-lock.sh /opt/locks/cuda-lock.sh
+
+%post
+    set -eu
+    bash /opt/locks/cuda-lock.sh {{ CUDA_TAG }} /opt/locks/diffusers.lock.txt /opt/locks/diffusers-cuda.txt
+    /opt/uv/uv pip install --python /opt/venv/bin/python --no-cache \
+        --index-url https://download.pytorch.org/whl/{{ CUDA_TAG }} \
+        --extra-index-url https://pypi.org/simple \
+        --index-strategy unsafe-best-match \
+        -r /opt/locks/diffusers-cuda.txt
+    /opt/uv/uv pip freeze --python /opt/venv/bin/python > /opt/locks/diffusers-cuda.frozen.txt
+    /opt/venv/bin/python -c "import torch; assert torch.version.cuda, 'torch has no CUDA'; print('torch', torch.__version__, 'cuda', torch.version.cuda)"
+
+%environment
+    export PATH=/opt/venv/bin:/opt/uv:$PATH
+    export PYTHONNOUSERSITE=1

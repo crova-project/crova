@@ -1,0 +1,49 @@
+Bootstrap: localimage
+From: base.sif
+
+%labels
+    Project wm_vendor_mismatch
+    Stage fastvideo
+
+%files
+    fastvideo.lock.txt /opt/locks/fastvideo.lock.txt
+    ../third_party/FastVideo /opt/FastVideo
+
+%post
+    set -eu
+    # /opt/FastVideo: snapshot 9edc8adf5f6f8e76072297af86d5b05324b54630 (.upstream_commit)
+    # with patches/fastvideo-0001-custom-sigmas-list.diff applied.
+    grep -q 'np.asarray(sigmas, dtype=np.float64)' /opt/FastVideo/fastvideo/models/schedulers/scheduling_flow_unipc_multistep.py
+    # Exact versions frozen with `uv pip freeze --python .venv-fastvideo/bin/python`.
+    # The editable FastVideo line points at a host path; install it separately below.
+    grep -v '^-e ' /opt/locks/fastvideo.lock.txt > /opt/locks/fastvideo.deps.txt
+    /opt/uv/uv pip install --python /opt/venv/bin/python --no-cache \
+        --index-url https://download.pytorch.org/whl/rocm7.1 \
+        --extra-index-url https://pypi.org/simple \
+        --index-strategy unsafe-best-match \
+        -r /opt/locks/fastvideo.deps.txt
+    # Editable so fastvideo.__file__ stays under /opt/FastVideo (run manifests read .upstream_commit there).
+    /opt/uv/uv pip install --python /opt/venv/bin/python --no-cache --no-deps -e /opt/FastVideo
+
+    # FastVideo detects ROCm through amdsmi, whose Python package does not ship
+    # libamd_smi.so; without it FastVideo silently falls back to its CPU platform.
+    # Take the library from AMD's ROCm 7.0 amd-smi-lib (matching amdsmi==7.0.2 and
+    # the host's libamd_smi.so.26.0.70000), pinned by checksum, and place it next
+    # to the amdsmi package, which is one of the locations amdsmi searches.
+    SMI_DEB=amd-smi-lib_26.0.0.70000-38~22.04_amd64.deb
+    SMI_SHA256=abe78905d58797fcd0d866231f1feba6b977d93d89b411e3bb80a953a3d0aab5
+    curl -sSfL -o /tmp/$SMI_DEB https://repo.radeon.com/rocm/apt/7.0/pool/main/a/amd-smi-lib/$SMI_DEB
+    echo "$SMI_SHA256  /tmp/$SMI_DEB" | sha256sum -c -
+    dpkg-deb -x /tmp/$SMI_DEB /tmp/amd-smi-lib
+    SMI_SO=$(find /tmp/amd-smi-lib -name 'libamd_smi.so.26.0.70000' | head -1)
+    AMDSMI_DIR=$(/opt/venv/bin/python -c "import importlib.util, os; print(os.path.dirname(importlib.util.find_spec('amdsmi').origin))")
+    install -m 0644 "$SMI_SO" "$AMDSMI_DIR/libamd_smi.so"
+    rm -rf /tmp/$SMI_DEB /tmp/amd-smi-lib
+    # Fails the build if the library does not bind (the error the host's ROCm 6.3.3 lib gave).
+    /opt/venv/bin/python -c "import amdsmi"
+
+%environment
+    export PATH=/opt/venv/bin:/opt/uv:$PATH
+    export PYTHONNOUSERSITE=1
+    # Never let FastVideo pick an attention backend silently (see notes).
+    export FASTVIDEO_ATTENTION_BACKEND=TORCH_SDPA

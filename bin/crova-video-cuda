@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Run a video command inside one of the images on one GPU, on NVIDIA (Singularity) nodes.
+#
+#   bin/crova-video-cuda --gpu N --log NAME IMAGE TARGET [ARGS...]
+#
+# IMAGE names containers/IMAGE-cuda.sif. TARGET is a module (crova.video.generate.wan_diffusers, run as python -m) or a
+# path to a .py file in the repository (experiments/<name>/<script>.py); src/ is on PYTHONPATH. This is tools/run.sh
+# (gpu-pool's container launcher; see its header) with the settings in containers/run.conf: a clean environment with
+# HF_HUB_OFFLINE=1, one explicit GPU on the node it runs on (no srun), a log at logs/NAME_<UTC time>.log that is
+# never overwritten, and the commit, dirty flag and image SHA-256 recorded (README, "Video models").
+set -euo pipefail
+usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+gpu="" log=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --gpu) gpu="$2"; shift 2 ;;
+    --log) log="$2"; shift 2 ;;
+    -h|--help) usage ;;
+    *) break ;;
+  esac
+done
+[[ $# -ge 2 && -n "$gpu" && -n "$log" ]] || usage
+image="$1" target="$2"; shift 2
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ $target == *.py ]]; then
+  [[ -f "$repo/$target" ]] || { echo "error: $repo/$target not found" >&2; exit 1; }
+  run=(python "$repo/$target")
+else
+  module_file="$repo/src/${target//.//}"
+  [[ -f "$module_file.py" || -f "$module_file/__main__.py" ]] || { echo "error: module $target not found under src/" >&2; exit 1; }
+  run=(python -m "$target")
+fi
+exec "$repo/tools/run.sh" ${CROVA_PRINT:+--print} --gpu "$gpu" --log "$log" --image "$image" -- "${run[@]}" "$@"

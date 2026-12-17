@@ -1,0 +1,22 @@
+Bootstrap: localimage
+From: base.sif
+
+%labels
+    Project wm_vendor_mismatch
+    Stage diffusers
+
+%files
+    diffusers.lock.txt /opt/locks/diffusers.lock.txt
+
+%post
+    # Exact versions frozen from the host .venv-diffusers that produced the setup runs.
+    # torch==2.12.0+rocm7.1 and triton-rocm come from PyTorch's ROCm index; the rest from PyPI.
+    /opt/uv/uv pip install --python /opt/venv/bin/python --no-cache \
+        --index-url https://download.pytorch.org/whl/rocm7.1 \
+        --extra-index-url https://pypi.org/simple \
+        --index-strategy unsafe-best-match \
+        -r /opt/locks/diffusers.lock.txt
+
+%environment
+    export PATH=/opt/venv/bin:/opt/uv:$PATH
+    export PYTHONNOUSERSITE=1

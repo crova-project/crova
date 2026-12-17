@@ -1,0 +1,31 @@
+# Wan 2.2 TI2V-5B, text-to-video, on AMD: diffusers BF16 and the two bridge conditions (FastVideo
+# controlled onto diffusers' timesteps and precisions, and FastVideo as shipped), 48 prompts x 4 seeds. Run before
+# rule-based convolution algorithm selection; kept as launched. Superseded by wan5b-bridge-v2.
+# Run with: crova video-campaign {plan,noise,run} --config experiments/video_bridge/configs/wan5b-bridge-v1.yaml
+
+campaign: wan5b-bridge-v1
+model: Wan-AI/Wan2.2-TI2V-5B-Diffusers
+prompts: configs/video/prompts/vbench48_v1.yaml
+seeds: [1001, 1002, 1003, 1004]
+height: 480
+width: 832
+frames: 121
+fps: 24
+steps: 50
+guidance: 5.0
+negative_prompt: 色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走
+noise: noise/wan5b_480x832x121_seed{seed}.pt
+full_seeds: [1001]
+conditions:
+  diffusers-bf16:
+    image: diffusers
+    target: crova.video.generate.wan_diffusers
+    args: []
+  fastvideo-controlled:
+    image: fastvideo
+    target: crova.video.generate.wan_fastvideo
+    args: [--text-encoder-precision, bf16, --vae-decode-precision, fp32, --schedule, diffusers]
+  fastvideo-shipped:
+    image: fastvideo
+    target: crova.video.generate.wan_fastvideo
+    args: [--text-encoder-precision, fp32, --vae-decode-precision, bf16, --schedule, shipped]

@@ -1,0 +1,38 @@
+Bootstrap: localimage
+From: base.sif
+
+%labels
+    Project wm_vendor_mismatch
+    Stage scorer
+
+%files
+    scorer.constraints.txt /opt/locks/scorer.constraints.txt
+    ../third_party/VideoAlign /opt/VideoAlign
+
+%post
+    set -eu
+    # The scorer (VideoAlign/VideoReward, code 219ab9db64c045e5181a2202d11f686439351292)
+    # gets its own Python 3.10 environment so it stays fixed and never shares
+    # packages with the generator stacks (ADR 0010). Versions follow VideoAlign's
+    # environment.yaml; only torch/torchvision are swapped for their ROCm 6.0 builds.
+    UV_PYTHON_INSTALL_DIR=/opt/python /opt/uv/uv python install 3.10
+    UV_PYTHON_INSTALL_DIR=/opt/python /opt/uv/uv venv --python 3.10 /opt/venv-scorer
+    /opt/uv/uv pip install --python /opt/venv-scorer/bin/python --no-cache \
+        --index-url https://download.pytorch.org/whl/rocm6.0 \
+        torch==2.3.1+rocm6.0 torchvision==0.18.1+rocm6.0
+    /opt/uv/uv pip install --python /opt/venv-scorer/bin/python --no-cache \
+        -c /opt/locks/scorer.constraints.txt \
+        --index-url https://pypi.org/simple \
+        --extra-index-url https://download.pytorch.org/whl/rocm6.0 \
+        --index-strategy unsafe-best-match \
+        transformers peft trl accelerate datasets decord numpy pandas safetensors pillow requests opencv-python-headless
+    /opt/uv/uv pip freeze --python /opt/venv-scorer/bin/python > /opt/locks/scorer.lock.txt
+    # Fail the build if the scorer's code cannot import (no GPU needed for this).
+    cd /opt/VideoAlign && /opt/venv-scorer/bin/python -c "import torch, decord, inference; print(torch.__version__, torch.version.hip)"
+
+%environment
+    export PATH=/opt/venv-scorer/bin:/opt/uv:$PATH
+    export PYTHONNOUSERSITE=1
+    export PYTHONPATH=/opt/VideoAlign
+    # Scoring must never download or update models; weights come from the pinned HF cache.
+    export HF_HUB_OFFLINE=1

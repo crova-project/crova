@@ -1,0 +1,29 @@
+# NVIDIA pilot: Wan 2.2 TI2V-5B diffusers BF16 at wan5b-bridge-v2's settings on a subset of prompts.
+# Run with: crova video-campaign {plan,noise,run} --config experiments/video_crossvendor/configs/nvidia-wan5b-pilot.yaml
+
+campaign: nvidia-wan5b-pilot
+launcher: bin/crova-video-cuda
+model: Wan-AI/Wan2.2-TI2V-5B-Diffusers
+prompts: configs/video/prompts/vbench48_v1.yaml
+height: 480
+width: 832
+frames: 121
+fps: 24
+steps: 50
+guidance: 5.0
+negative_prompt: 色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走
+noise: noise/wan5b_480x832x121_seed{seed}.pt
+prompt_ids: [p000, p006, p014, p019, p025, p030, p036, p042]
+seeds: [1001]
+full_seeds: [1001]
+prediction_seeds: [1001]
+conditions:
+  diffusers-bf16:
+    image: diffusers
+    target: crova.video.generate.wan_diffusers
+    args: [--offload, model]
+  diffusers-bf16-repeat:
+    image: diffusers
+    target: crova.video.generate.wan_diffusers
+    args: [--offload, model]
+    prompt_ids: [p000, p006]

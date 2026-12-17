@@ -1,0 +1,36 @@
+Bootstrap: localimage
+From: scorer.sif
+
+%labels
+    Project wm_vendor_mismatch
+    Stage vbench
+
+%post
+    set -eu
+    # VBench 0.1.5 (outcome family, ADR 0019) in its own Python 3.10 environment, so its pins (transformers 4.33.2,
+    # numpy < 2) never meet the generator or scorer environments. The environment starts as a copy of the scorer's
+    # (same torch 2.3.1+rocm6.0 / torchvision 0.18.1+rocm6.0 files, held fixed by constraint; a fresh download of the
+    # 2 GB wheel timed out through the proxy on 2026-10-20). System libraries for opencv-python (a VBench dependency).
+    apt-get update
+    apt-get install -y --no-install-recommends libxcb1 libgl1 libglib2.0-0 git
+    rm -rf /var/lib/apt/lists/*
+    cp -a /opt/venv-scorer /opt/venv-vbench
+    sed -i 's#/opt/venv-scorer#/opt/venv-vbench#g' /opt/venv-vbench/bin/activate /opt/venv-vbench/bin/pip* 2>/dev/null || true
+    printf 'torch==2.3.1+rocm6.0\ntorchvision==0.18.1+rocm6.0\n' > /opt/vbench.constraints.txt
+    # Downloads are cached in /mnt (bound from the host by the build command below), so a build that times out
+    # through the proxy resumes from the wheels already fetched:
+    #   apptainer build --fakeroot --force --bind /tmp/$USER-uv-cache:/mnt vbench.sif vbench.def
+    UV_CACHE_DIR=/mnt UV_HTTP_TIMEOUT=1200 /opt/uv/uv pip install --python /opt/venv-vbench/bin/python \
+        -c /opt/vbench.constraints.txt \
+        --index-url https://pypi.org/simple \
+        --extra-index-url https://download.pytorch.org/whl/rocm6.0 \
+        --index-strategy unsafe-best-match \
+        vbench==0.1.5 "setuptools<70"  # openai-clip imports pkg_resources
+    mkdir -p /opt/locks
+    /opt/uv/uv pip freeze --python /opt/venv-vbench/bin/python > /opt/locks/vbench.lock.txt
+    /opt/venv-vbench/bin/python -c "import torch, vbench, decord, clip, pyiqa; print(torch.__version__, torch.version.hip)"
+
+%environment
+    export PATH=/opt/venv-vbench/bin:/opt/uv:$PATH
+    export PYTHONNOUSERSITE=1
+    unset PYTHONPATH

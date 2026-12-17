@@ -1,0 +1,11 @@
+--- a/fastvideo/models/schedulers/scheduling_flow_unipc_multistep.py
++++ b/fastvideo/models/schedulers/scheduling_flow_unipc_multistep.py
+@@ -208,6 +208,8 @@
+                 assert num_inference_steps is not None
+                 sigmas = np.linspace(self.sigma_max, self.sigma_min,
+                                      num_inference_steps + 1).copy()[:-1]  # pyright: ignore
++            else:
++                sigmas = np.asarray(sigmas, dtype=np.float64)
+ 
+         if self.config.use_dynamic_shifting:
+             assert mu is not None

@@ -50,6 +50,14 @@ def _override(config, assignments):
 
 
 def main(argv=None):
+    import sys
+
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["video-campaign"]:
+        # Video models run inside container images (README, "Video models"); the host driver needs no torch.
+        from .video.campaign import main as video_campaign
+
+        return video_campaign(argv[1:])
     parser = argparse.ArgumentParser(prog="crova")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, (_, _, help_text) in CONFIG_COMMANDS.items():
@@ -67,6 +75,8 @@ def main(argv=None):
     sub = commands.add_parser("kd-targets", help="compare two teachers' top-K targets")
     sub.add_argument("reference"), sub.add_argument("other")
     sub.add_argument("--workload", required=True)
+    commands.add_parser("video-campaign", help="plan, make noise for, or run a video campaign "
+                        "(crova video-campaign {plan,noise,run} --config X.yaml; see --help)")
     sub = commands.add_parser("matmul-compare", help="compare two matmul captures")
     sub.add_argument("first"), sub.add_argument("second"), sub.add_argument("--output", required=True)
     args = parser.parse_args(argv)
