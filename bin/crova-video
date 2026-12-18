@@ -22,8 +22,9 @@ done
 [[ $# -ge 2 && -n "$gpu" && -n "$log" ]] || usage
 image="$1" target="$2"; shift 2
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-command -v gpu-run > /dev/null || { echo "error: gpu-run not found; install gpu-pool once on this cluster:" \
-  "uv tool install https://github.com/Erland366/gpu-pool/archive/refs/tags/v2.5.0.tar.gz" >&2; exit 1; }
+command -v gpu-run > /dev/null || { echo "error: gpu-run is not on PATH. Install the gpu-pool uv tool on this cluster" \
+  "(README, \"Launcher, image builder and job queue\"; UV_TOOL_DIR / UV_TOOL_BIN_DIR choose where) and put its" \
+  "bin folder on the PATH the job sees" >&2; exit 1; }
 if [[ $target == *.py ]]; then
   [[ -f "$repo/$target" ]] || { echo "error: $repo/$target not found" >&2; exit 1; }
   run=(python "$repo/$target")

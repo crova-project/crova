@@ -272,6 +272,10 @@ cluster as a uv tool:
 uv tool install https://github.com/Erland366/gpu-pool/archive/refs/tags/v2.5.0.tar.gz
 ```
 
+`uv` installs it under `~/.local` by default; on a cluster whose home folder is not the place for it (or is not seen
+by compute nodes), set `UV_TOOL_DIR` and `UV_TOOL_BIN_DIR` to a shared folder and put that bin folder on the jobs'
+`PATH`. A cluster whose queue is Slurm needs only `gpu-run` and `gpu-build`.
+
 Every run log records the gpu-pool version in its first line (`gpu_pool=...`). `gpu-pool` is a job queue for an
 allocated node, shared by every project of the account (`~/.gpu-pool`); a job runs in the folder it was submitted
 from. `gpu-pool start --gpus 0,1,2,3` starts a runner, and `gpu-pool submit --name NAME --gpus N [--after ok:OTHER]
