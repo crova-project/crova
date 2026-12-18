@@ -125,8 +125,8 @@ def test_run_target_module_and_path(tmp_path, monkeypatch, capsys):
 
 
 def test_launchers_point_at_existing_files():
-    for name in ("bin/crova-video", "bin/crova-video-cuda", "tools/run.sh", "tools/build.sh", "tools/pool.sh",
-                 "containers/run.conf"):
+    for name in ("bin/crova-video", "bin/crova-video-cuda", "containers/run.conf", "containers/build.sh",
+                 "containers/build-cuda.sh"):
         assert (REPO / name).is_file(), name
 
 

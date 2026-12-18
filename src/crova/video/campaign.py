@@ -142,7 +142,7 @@ def parse_gpus(spec: str) -> list[int]:
 
 def log_name(cfg, run: Run) -> str:
     base = f"{cfg['campaign']}_{run.condition}_{run.prompt_id}_s{run.seed}"
-    # tools/run.sh names logs NAME_<UTC time>.log (gpu-pool v1.7.0); older runs wrote NAME.log
+    # gpu-run names logs NAME_<UTC time>.log (gpu-pool v1.7.0 and later); older runs wrote NAME.log
     old = run_logs(cfg, run)
     if old:
         raise RuntimeError(f"logs/{old[-1].name} exists but the run is not done; inspect it and the "

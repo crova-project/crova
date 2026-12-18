@@ -217,16 +217,16 @@ dependencies only: code comes from the repository at run time (`src/` is put on 
 ```bash
 containers/fetch_third_party.sh            # pinned FastVideo and VideoAlign sources, plus patches/
 containers/build.sh base diffusers fastvideo cosmos scorer vbench   # AMD (on a GPU node)
-containers/build-cuda.sh cu128 base diffusers fastvideo           # NVIDIA
+containers/build-cuda.sh cu126 base diffusers fastvideo           # NVIDIA
 ```
 
-Every image records its recipe, lock file and SHA-256 (`tools/build.sh`); an existing image is
+Every image records its recipe, lock file and SHA-256 (`gpu-build`); an existing image is
 replaced only with `--force`.
 
 ### Running
 
 Every run goes through `bin/crova-video` (AMD) or `bin/crova-video-cuda` (NVIDIA), which wrap
-`tools/run.sh` with `containers/run.conf`: a clean environment, offline Hugging Face, one explicit
+`gpu-run` with `containers/run.conf`: a clean environment, offline Hugging Face, one explicit
 GPU, a log at `logs/NAME_<UTC time>.log` that is never overwritten, and the commit, dirty flag and
 image SHA-256 recorded. On AMD, MIOpen picks convolution algorithms by rule, never by timing (a fresh
 find database per run with `MIOPEN_FIND_MODE=FAST`), so decoded frames do not depend on what an
@@ -263,12 +263,20 @@ latent, of the float decoder frames and of the 8-bit frames; full runs (`full_se
 | `crova.video.analyze` | run comparisons: step hashes, frames, cross-vendor families, selection, LPIPS |
 | `crova.video.checks` | environment checks and wrappers that change kernel selection (MIOpen, cuDNN) |
 
-### Job queue
+### Launcher, image builder and job queue
 
-`tools/pool.sh` ([gpu-pool](https://github.com/Erland366/gpu-pool) v2.3.0, `tools/gpu-pool.version`)
-queues jobs on an allocated node: `bash tools/pool.sh start --gpus 0,1,2,3` starts a runner, and
-`bash tools/pool.sh submit --name NAME --gpus N [--after ok:OTHER] -- 'COMMAND'` adds a job, which
-finds its GPUs in `$CUDA_VISIBLE_DEVICES` (e.g. `--gpus $CUDA_VISIBLE_DEVICES` for a campaign).
+`gpu-run`, `gpu-build` and `gpu-pool` come from [gpu-pool](https://github.com/Erland366/gpu-pool), installed once per
+cluster as a uv tool:
+
+```bash
+uv tool install https://github.com/Erland366/gpu-pool/archive/refs/tags/v2.5.0.tar.gz
+```
+
+Every run log records the gpu-pool version in its first line (`gpu_pool=...`). `gpu-pool` is a job queue for an
+allocated node, shared by every project of the account (`~/.gpu-pool`); a job runs in the folder it was submitted
+from. `gpu-pool start --gpus 0,1,2,3` starts a runner, and `gpu-pool submit --name NAME --gpus N [--after ok:OTHER]
+-- 'COMMAND'` adds a job, which finds its GPUs in `$CUDA_VISIBLE_DEVICES` (e.g. `--gpus $CUDA_VISIBLE_DEVICES` for a
+campaign).
 
 ## Output layout
 

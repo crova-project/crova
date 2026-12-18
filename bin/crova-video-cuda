@@ -4,8 +4,8 @@
 #   bin/crova-video-cuda --gpu N --log NAME IMAGE TARGET [ARGS...]
 #
 # IMAGE names containers/IMAGE-cuda.sif. TARGET is a module (crova.video.generate.wan_diffusers, run as python -m) or a
-# path to a .py file in the repository (experiments/<name>/<script>.py); src/ is on PYTHONPATH. This is tools/run.sh
-# (gpu-pool's container launcher; see its header) with the settings in containers/run.conf: a clean environment with
+# path to a .py file in the repository (experiments/<name>/<script>.py); src/ is on PYTHONPATH. This is gpu-run
+# (gpu-pool's container launcher, a uv tool; `gpu-run --help`) with the settings in containers/run.conf: a clean environment with
 # HF_HUB_OFFLINE=1, one explicit GPU on the node it runs on (no srun), a log at logs/NAME_<UTC time>.log that is
 # never overwritten, and the commit, dirty flag and image SHA-256 recorded (README, "Video models").
 set -euo pipefail
@@ -22,6 +22,8 @@ done
 [[ $# -ge 2 && -n "$gpu" && -n "$log" ]] || usage
 image="$1" target="$2"; shift 2
 repo="$(cd "$(dirname "$0")/.." && pwd)"
+command -v gpu-run > /dev/null || { echo "error: gpu-run not found; install gpu-pool once on this cluster:" \
+  "uv tool install https://github.com/Erland366/gpu-pool/archive/refs/tags/v2.5.0.tar.gz" >&2; exit 1; }
 if [[ $target == *.py ]]; then
   [[ -f "$repo/$target" ]] || { echo "error: $repo/$target not found" >&2; exit 1; }
   run=(python "$repo/$target")
@@ -30,4 +32,4 @@ else
   [[ -f "$module_file.py" || -f "$module_file/__main__.py" ]] || { echo "error: module $target not found under src/" >&2; exit 1; }
   run=(python -m "$target")
 fi
-exec "$repo/tools/run.sh" ${CROVA_PRINT:+--print} --gpu "$gpu" --log "$log" --image "$image" -- "${run[@]}" "$@"
+exec gpu-run ${CROVA_PRINT:+--print} --gpu "$gpu" --log "$log" --image "$image" -- "${run[@]}" "$@"
