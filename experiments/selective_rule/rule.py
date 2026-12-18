@@ -225,7 +225,7 @@ def select2(args):
     config["output"] = str(Path(args.output) / f"selection-c{args.chunk}")
     ids = cases(args.model, "all")
     sweep(config, ["native", "fp32"], ids)
-    j_fp32 = gains(config["output"], "fp32", name, ids)[2]
+    j_fp32 = float(gains(config["output"], "fp32", name, ids)[2])
     seconds = _single_seconds(args)
     for variant in args.variants:
         units, stop_if_fp32_hurts = VARIANTS[variant]
@@ -243,7 +243,7 @@ def select2(args):
                 if not trial:
                     break
                 sweep(config, list(trial), ids)
-                scored = {setting: gains(config["output"], setting, name, ids)[2] for setting in trial}
+                scored = {setting: float(gains(config["output"], setting, name, ids)[2]) for setting in trial}
                 cost = {setting: sum(seconds.get(m, 0.0) for m in offered[trial[setting]])
                         for setting in trial}
                 best = max(scored, key=lambda st: (scored[st], -cost[st]))
