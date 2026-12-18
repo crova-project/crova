@@ -334,20 +334,80 @@ def report(args):
     print(json.dumps(result, indent=1, default=float))
 
 
+def fresh_config(args):
+    """The fresh reference-GPU data for U2: `--fresh DIR` holds eval/{workload,responses,logits}."""
+    fresh = Path(args.fresh)
+    config = io.load_config(HERE / "configs" / f"{args.model}.yaml")
+    config.update(workload=str(fresh / "eval/workload"), responses=str(fresh / "eval/responses"),
+                  splits=["evaluation"], references={"nvidia": str(fresh / "eval/logits")},
+                  output=str(Path(args.output) / "fresh"), time=True)
+    return config, sorted(Workload(fresh / "eval/workload").ids("evaluation"))
+
+
+def chosen_sets(args):
+    """The set each rule variant chose with the chunk-32 simulated execution (the registered one)."""
+    result = {}
+    for variant in VARIANTS:
+        decision = io.read_json(Path(args.output) / f"selection-{variant}-c32.json")["decision"]
+        result[variant] = "native" if decision == "keep BF16" else decision
+    return result
+
+
+def evaluate2(args):
+    """U2: native, FP32, the fixed comparison sets and every variant's chosen set on the fresh
+    responses, against the reference GPU, with forward times (run alone on its GPUs)."""
+    config, ids = fresh_config(args)
+    settings = ["native", "fp32", *baselines(args.model).values(), *chosen_sets(args).values()]
+    sweep(config, part(settings, args.part), ids)
+
+
+def report2(args):
+    config, ids = fresh_config(args)
+    out = Path(config["output"])
+    index = np.random.default_rng(SEED).integers(0, len(ids), size=(RESAMPLES, len(ids)))
+    fp32, fp32_draws = gains(out, "fp32", "nvidia", ids), gains(out, "fp32", "nvidia", ids, index)
+    labels = {"fp32": "fp32", **baselines(args.model),
+              **{f"rule-{v}": s for v, s in chosen_sets(args).items()}}
+    rows = {}
+    for label, setting in labels.items():
+        point, draws = gains(out, setting, "nvidia", ids), gains(out, setting, "nvidia", ids, index)
+        rows[label] = {
+            "setting": setting, "R_mse": point[0], "R_kl": point[1],
+            "R_mse_ci95": list(np.percentile(draws[0], [2.5, 97.5])),
+            "R_kl_ci95": list(np.percentile(draws[1], [2.5, 97.5])),
+            "share_of_fp32_mse": point[0] / fp32[0], "share_of_fp32_kl": point[1] / fp32[1],
+            "share_mse_ci95": list(np.percentile(draws[0] / fp32_draws[0], [2.5, 97.5])),
+            "share_kl_ci95": list(np.percentile(draws[1] / fp32_draws[1], [2.5, 97.5])),
+            "median_seconds": float(np.median(_sums(out, setting, "nvidia", ids)["seconds"]))}
+    native_seconds = float(np.median(_sums(out, "native", "nvidia", ids)["seconds"]))
+    u2 = rows["rule-both"]
+    if args.model == "olmoe":  # registered: a set is chosen, R_kl interval above 0, R_mse >= 0
+        h2 = u2["setting"] != "native" and u2["R_kl_ci95"][0] > 0 and u2["R_mse"] >= 0
+    else:  # registered: >= 0.75 of FP32's R_mse and R_kl, no slower than all-except-MLP
+        h2 = (u2["share_of_fp32_mse"] >= 0.75 and u2["share_of_fp32_kl"] >= 0.75
+              and u2["median_seconds"] <= rows["all-except-mlp"]["median_seconds"])
+    result = {"model": args.model, "evaluation_cases": len(ids), "native_median_seconds": native_seconds,
+              "H2": bool(h2), "rows": rows}
+    io.write_json(Path(args.output) / "report2.json", result)
+    print(json.dumps(result, indent=1, default=float))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=["singles", "select", "select2", "evaluate", "report"])
+    parser.add_argument("stage", choices=["singles", "select", "select2", "evaluate", "report",
+                                          "evaluate2", "report2"])
     parser.add_argument("--model", required=True, choices=sorted(TYPES))
     parser.add_argument("--output", required=True)
     parser.add_argument("--time", action="store_true", help="singles: record forward times")
     parser.add_argument("--part", help="singles, evaluate: run only settings K, K+N, ... (K/N)")
     parser.add_argument("--variants", nargs="+", choices=sorted(VARIANTS), default=list(VARIANTS),
                         help="select2: rule variants, run in this order")
+    parser.add_argument("--fresh", help="evaluate2, report2: folder with eval/{workload,responses,logits}")
     parser.add_argument("--chunk", type=int, default=32,
                         help="select2: chunk size of the simulated execution")
     args = parser.parse_args(argv)
-    {"singles": singles, "select": select, "select2": select2, "evaluate": evaluate,
-     "report": report}[args.stage](args)
+    {"singles": singles, "select": select, "select2": select2, "evaluate": evaluate, "report": report,
+     "evaluate2": evaluate2, "report2": report2}[args.stage](args)
 
 
 if __name__ == "__main__":
