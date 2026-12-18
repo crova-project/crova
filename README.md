@@ -263,21 +263,20 @@ one or more inputs [..., K]. The paper uses the input and weight of the first
 
 ## Running on a GPU node
 
-`tools/pool.sh` is a file-based job queue: one runner per GPU (or GPU group)
-takes jobs from `.pool/main.txt` in order, so jobs keep running after logout.
+Long runs suit a GPU job queue that keeps going after logout. With the
+`gpu-pool` tool, start one runner per GPU group, then submit from the
+repository root (each job sees its GPUs in `HIP_VISIBLE_DEVICES` /
+`CUDA_VISIBLE_DEVICES`):
 
 ```bash
-mkdir -p .pool/runners
-for g in 0 1 2 3; do
-  setsid -f bash tools/pool.sh run $g main >> .pool/runners/main_g$g.log 2>&1 < /dev/null
-done
-bash tools/pool.sh submit llama_native 'crova forward --config configs/llama/forward-target.yaml'
-bash tools/pool.sh submit -a ok:llama_native llama_report 'crova compare --config configs/llama/compare.yaml'
-bash tools/pool.sh status
+gpu-pool start --gpus 0,1,2,3
+gpu-pool submit --name llama_native --gpus 1 -- 'crova forward --config configs/llama/forward-target.yaml'
+gpu-pool submit --name llama_report --after ok:llama_native -- 'crova compare --config configs/llama/compare.yaml'
+gpu-pool status
 ```
 
-`.pool/config.sh` may set `SETUP=` (for example, activating the environment);
-runners read it when they start. `experiments/` holds the scripts of
+Put any environment setup (for example, activating the environment) in the
+job's command. `experiments/` holds the scripts of
 individual studies.
 
 ## Tests

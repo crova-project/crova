@@ -41,7 +41,7 @@ Reference logits from the other vendor are brought into crova's layout first:
     crova import-reference --config import.yaml      # output, model, eos_token_id, logits, prompts
 
 Then, with GPUs listed in `HIP_VISIBLE_DEVICES` or `CUDA_VISIBLE_DEVICES`
-(`tools/pool.sh` sets them per job):
+(a job queue such as `gpu-pool` sets them per job):
 
     crova forward --config configs/llama.yaml --set 'references={}' \
         --set output=/tmp/crova-u1/llama/simulated --set matmul_order=reverse-chunks-32
