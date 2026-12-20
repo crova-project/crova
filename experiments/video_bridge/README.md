@@ -13,6 +13,8 @@ with kernel differences. The bridge conditions separate them:
 
 `configs/wan5b-bridge-v1.yaml` ran before convolution algorithms were chosen by rule on AMD;
 `wan5b-bridge-v2.yaml` is the same campaign under the rule and is the AMD side used elsewhere.
+`configs/wan5b-fastvideo-offload.yaml` checks that keeping the text encoder on the CPU leaves FastVideo's output
+unchanged.
 48 VBench prompts x 4 seeds; seed 1001 keeps every step latent and the float frames.
 
 Run every script from the repository root; GPU scripts go through `bin/crova-video` (README,

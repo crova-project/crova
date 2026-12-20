@@ -31,3 +31,12 @@ def collect_x0(worker) -> dict:
     _STATE["x0"].clear()
     _STATE["sigmas"].clear()
     return out
+
+
+def collect_memory(worker) -> dict:
+    """The worker's GPU and its peak memory since start: allocated by tensors, and reserved by PyTorch's cache."""
+    import torch
+
+    return {"device": torch.cuda.get_device_name(),
+            "peak_mem_gb": torch.cuda.max_memory_allocated() / 1e9,
+            "peak_mem_reserved_gb": torch.cuda.max_memory_reserved() / 1e9}
