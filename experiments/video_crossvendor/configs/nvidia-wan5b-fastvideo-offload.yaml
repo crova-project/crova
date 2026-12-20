@@ -3,7 +3,7 @@
 # First a one-run debug job (--only fastvideo-controlled/p000_s1001); the full capture needs Erland's approval.
 # The text encoder's weights stay on the CPU and the worker's memory is capped, because both conditions run out of
 # memory on a 40 GB A100 otherwise (video_bridge/configs/wan5b-fastvideo-offload{,-cap}.yaml check the output on AMD).
-# Run with: crova video-campaign {plan,noise,run} --config experiments/video_crossvendor/configs/nvidia-wan5b-fastvideo.yaml
+# Run with: crova video-campaign {plan,noise,run} --config experiments/video_crossvendor/configs/nvidia-wan5b-fastvideo-offload.yaml
 
 campaign: nvidia-wan5b-fastvideo-offload
 launcher: bin/crova-video-cuda
@@ -25,9 +25,9 @@ conditions:
     image: fastvideo
     target: crova.video.generate.wan_fastvideo
     args: [--text-encoder-precision, bf16, --vae-decode-precision, fp32, --schedule, diffusers,
-           --text-encoder-cpu-offload, --worker-memory-gib, 36]
+           --text-encoder-cpu-offload, --worker-memory-gib, "36"]
   fastvideo-shipped:
     image: fastvideo
     target: crova.video.generate.wan_fastvideo
     args: [--text-encoder-precision, fp32, --vae-decode-precision, bf16, --schedule, shipped,
-           --text-encoder-cpu-offload, --worker-memory-gib, 36]
+           --text-encoder-cpu-offload, --worker-memory-gib, "36"]
