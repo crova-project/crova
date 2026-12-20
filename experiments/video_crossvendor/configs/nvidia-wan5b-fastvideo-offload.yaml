@@ -1,8 +1,10 @@
 # NVIDIA reference for the two bridge conditions (FastVideo controlled onto diffusers' timesteps and precisions,
 # and FastVideo as shipped), at nvidia-wan5b-ref's settings and seeds; the AMD side is wan5b-bridge-v2.
 # First a one-run debug job (--only fastvideo-controlled/p000_s1001); the full capture needs Erland's approval.
-# The text encoder's weights stay on the CPU and the worker's memory is capped, because both conditions run out of
-# memory on a 40 GB A100 otherwise (video_bridge/configs/wan5b-fastvideo-offload{,-cap}.yaml check the output on AMD).
+# The text encoder's weights stay on the CPU, because both conditions run out of memory on a 40 GB A100 otherwise
+# (video_bridge/configs/wan5b-fastvideo-offload.yaml checks on AMD that this leaves the output unchanged). The worker is
+# also capped at 36 GiB so that its cache leaves room for the frame conversion in the main process. The cap cannot be
+# checked on AMD: there the VAE decoder's normalisation asks for 24 GiB in one piece and does not fit under it.
 # Run with: crova video-campaign {plan,noise,run} --config experiments/video_crossvendor/configs/nvidia-wan5b-fastvideo-offload.yaml
 
 campaign: nvidia-wan5b-fastvideo-offload
