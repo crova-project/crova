@@ -40,3 +40,15 @@ def collect_memory(worker) -> dict:
     return {"device": torch.cuda.get_device_name(),
             "peak_mem_gb": torch.cuda.max_memory_allocated() / 1e9,
             "peak_mem_reserved_gb": torch.cuda.max_memory_reserved() / 1e9}
+
+
+def cap_memory(worker, gib: float) -> dict:
+    """Limit this worker's PyTorch memory to gib GiB: at the limit PyTorch frees its cache and retries, then fails."""
+    import torch
+
+    total = torch.cuda.get_device_properties(torch.cuda.current_device()).total_memory
+    if gib * 2**30 > total:
+        raise ValueError(f"worker memory cap {gib} GiB is more than the GPU's {total / 2**30:.2f} GiB")
+    torch.cuda.empty_cache()
+    torch.cuda.set_per_process_memory_fraction(gib * 2**30 / total)
+    return {"fraction": gib * 2**30 / total}

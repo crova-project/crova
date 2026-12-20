@@ -17,7 +17,7 @@ from pathlib import Path
 
 import torch
 
-from crova.video.fastvideo_hooks import collect_memory, collect_x0, install_x0
+from crova.video.fastvideo_hooks import cap_memory, collect_memory, collect_x0, install_x0
 from crova.video.geometry import latent_shape
 from crova.video.outputs import save_outputs
 from crova.video.provenance import code_provenance, kernel_selection, sha256_tensor
@@ -64,6 +64,9 @@ def main():
     ap.add_argument("--text-encoder-cpu-offload", action="store_true",
                     help="keep the text encoder's weights on the CPU (FastVideo's text_encoder_cpu_offload), for "
                          "GPUs too small to hold it next to the transformer")
+    ap.add_argument("--worker-memory-gib", type=float,
+                    help="cap the worker's PyTorch memory, cache included, so that this process can still convert the "
+                         "frames on the same GPU; default: no cap")
     ap.add_argument("--schedule", choices=["shipped", "diffusers"], required=True,
                     help="shipped: FastVideo's Wan-official UniPC schedule; diffusers: force diffusers' sigmas exactly")
     ap.add_argument("--flow-shift", type=float, default=5.0)
@@ -99,6 +102,8 @@ def main():
     )
 
     generator.executor.collective_rpc(install_x0)
+    if args.worker_memory_gib is not None:
+        generator.executor.collective_rpc(cap_memory, args=(args.worker_memory_gib, ))
 
     sigmas = None
     if args.schedule == "diffusers":
@@ -151,6 +156,7 @@ def main():
         "text_encoder_precision": args.text_encoder_precision,
         "vae_decode_precision": args.vae_decode_precision,
         "text_encoder_cpu_offload": args.text_encoder_cpu_offload,
+        "worker_memory_cap_gib": args.worker_memory_gib,
         "attention_backend": os.environ["FASTVIDEO_ATTENTION_BACKEND"],
         "schedule": args.schedule, "flow_shift": args.flow_shift,
         "custom_sigmas": None if sigmas is None else [float(x) for x in sigmas],
